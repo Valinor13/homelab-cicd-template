@@ -10,6 +10,9 @@ from html import escape
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
+from pathlib import Path
+
+MASCOT_BYTES = Path(__file__).with_name("mascot.jpg").read_bytes()
 
 
 APP_NAME = os.environ.get("APP_NAME", "homelab-sample-app")
@@ -255,54 +258,23 @@ h1 span { color: var(--ochre); }
   line-height: 1.5;
 }
 .mascot-wrap {
-  width: 210px;
-  height: 164px;
+  width: 290px;
+  height: 218px;
   display: flex;
   align-items: center;
   justify-content: center;
-  background:
-    radial-gradient(circle at 20% 22%, rgba(245, 158, 11, 0.24), transparent 52%),
-    radial-gradient(circle at 75% 78%, rgba(20, 184, 166, 0.2), rgba(14, 18, 22, 0.55) 75%);
-  border: 1px solid rgba(245, 158, 11, 0.38);
-  border-radius: 20px;
+  background: #0a0c0e;
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  border-radius: 16px;
   flex-shrink: 0;
   overflow: hidden;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
 }
-.mascot-svg {
-  width: 196px;
-  height: 152px;
-}
-.porcupine-hero {
-  transform-origin: 96px 120px;
-  animation: hop 3s ease-in-out infinite;
-}
-.cactus-left {
-  transform-origin: 36px 128px;
-  animation: sway 3.6s ease-in-out infinite;
-}
-.cactus-right {
-  transform-origin: 156px 128px;
-  animation: sway-alt 4.1s ease-in-out infinite;
-}
-.star-glow {
-  transform-origin: 32px 26px;
-  animation: twinkle 3.2s ease-in-out infinite;
-}
-@keyframes hop {
-  0%, 100% { transform: translateY(0px); }
-  50% { transform: translateY(-4px); }
-}
-@keyframes sway {
-  0%, 100% { transform: rotate(-2deg); }
-  50% { transform: rotate(2.5deg); }
-}
-@keyframes sway-alt {
-  0%, 100% { transform: rotate(2deg); }
-  50% { transform: rotate(-2.5deg); }
-}
-@keyframes twinkle {
-  0%, 100% { opacity: 0.85; transform: scale(1); }
-  50% { opacity: 1; transform: scale(1.08); }
+.mascot-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 .grid {
   display: grid;
@@ -574,124 +546,12 @@ def render_landing_page() -> str:
             Your hardened Docker, TOGAF &amp; SAST/DAST CI/CD container template is up, healthy, and reporting live security &amp; evaluation status.
           </p>
         </div>
-        <div class="mascot-wrap" aria-label="Native Homelabs Cherokee Porcupine and Lively Cacti Mascots">
-          <svg class="mascot-svg" viewBox="0 0 196 152" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <!-- Desert Horizon & Terracotta Mesa -->
-            <path d="M0 128 Q50 116 98 124 T196 122 L196 152 L0 152 Z" fill="#2a1b14" opacity="0.8"/>
-            <path d="M12 126 L36 106 L64 106 L80 126 Z" fill="#7c2d12" opacity="0.35"/>
-            <path d="M126 124 L144 104 L172 104 L190 124 Z" fill="#7c2d12" opacity="0.3"/>
-
-            <!-- Seven-Pointed Cherokee Star (Seven Clans) -->
-            <g class="star-glow">
-              <polygon points="32,10 34.8,19.2 43.8,15.6 38.2,23.6 46.6,28.4 37.1,29.1 38.6,38.6 32,31.5 25.4,38.6 26.9,29.1 17.4,28.4 25.8,23.6 20.2,15.6 29.2,19.2" fill="#f59e0b"/>
-              <circle cx="32" cy="25" r="3.2" fill="#fef3c7"/>
-            </g>
-
-            <!-- Lively Left Saguaro Cactus Character (Waving!) -->
-            <g class="cactus-left">
-              <!-- Main trunk -->
-              <rect x="28" y="64" width="16" height="62" rx="8" fill="#10b981" stroke="#064e3b" stroke-width="2.2"/>
-              <!-- Left raised arm -->
-              <path d="M28 92 L18 92 Q13 92 13 86 L13 76" stroke="#10b981" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
-              <path d="M28 92 L18 92 Q13 92 13 86 L13 76" stroke="#064e3b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.4"/>
-              <!-- Right raised arm -->
-              <path d="M44 86 L53 86 Q57 86 57 81 L57 73" stroke="#10b981" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
-              <!-- Tiny desert flower bloom -->
-              <circle cx="36" cy="61" r="4" fill="#f59e0b"/>
-              <circle cx="36" cy="61" r="1.8" fill="#dc2626"/>
-              <!-- Cactus happy face -->
-              <circle cx="33" cy="80" r="1.8" fill="#0a0c0e"/>
-              <circle cx="39.5" cy="80" r="1.8" fill="#0a0c0e"/>
-              <circle cx="33.5" cy="79.4" r="0.6" fill="#ffffff"/>
-              <circle cx="40" cy="79.4" r="0.6" fill="#ffffff"/>
-              <path d="M33.5 85 Q36.2 88.2 39 85" stroke="#0a0c0e" stroke-width="1.6" stroke-linecap="round"/>
-              <!-- Cute blush -->
-              <circle cx="30.5" cy="83.5" r="1.6" fill="#f59e0b" opacity="0.55"/>
-              <circle cx="42" cy="83.5" r="1.6" fill="#f59e0b" opacity="0.55"/>
-            </g>
-
-            <!-- Lively Right Cactus Buddy -->
-            <g class="cactus-right">
-              <rect x="150" y="74" width="15" height="52" rx="7.5" fill="#14b8a6" stroke="#134e4a" stroke-width="2.2"/>
-              <path d="M165 98 L174 98 Q179 98 179 92 L179 82" stroke="#14b8a6" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
-              <path d="M150 94 L142 94 Q138 94 138 89 L138 83" stroke="#14b8a6" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
-              <!-- Crimson flower bloom -->
-              <circle cx="157.5" cy="71" r="4" fill="#dc2626"/>
-              <circle cx="157.5" cy="71" r="1.7" fill="#fef3c7"/>
-              <!-- Happy face -->
-              <circle cx="154.5" cy="88" r="1.7" fill="#0a0c0e"/>
-              <circle cx="160.8" cy="88" r="1.7" fill="#0a0c0e"/>
-              <circle cx="155" cy="87.4" r="0.55" fill="#ffffff"/>
-              <circle cx="161.3" cy="87.4" r="0.55" fill="#ffffff"/>
-              <path d="M155 92.8 Q157.6 95.8 160.3 92.8" stroke="#0a0c0e" stroke-width="1.5" stroke-linecap="round"/>
-            </g>
-
-            <!-- Lively Cherokee-Themed Porcupine Hero Mascot -->
-            <g class="porcupine-hero">
-              <!-- Radiating Quill Fan (Natural Cream, Ochre, Crimson & Turquoise Tips) -->
-              <path d="M62 84 L46 66 L69 75 Z" fill="#fef3c7" stroke="#451a03" stroke-width="1.4"/>
-              <path d="M66 76 L54 52 L76 68 Z" fill="#f59e0b" stroke="#451a03" stroke-width="1.4"/>
-              <path d="M74 69 L68 43 L85 64 Z" fill="#dc2626" stroke="#451a03" stroke-width="1.4"/>
-              <path d="M84 65 L86 38 L96 63 Z" fill="#fef3c7" stroke="#451a03" stroke-width="1.4"/>
-              <path d="M94 64 L104 40 L107 65 Z" fill="#14b8a6" stroke="#451a03" stroke-width="1.4"/>
-              <path d="M104 67 L122 47 L116 72 Z" fill="#f59e0b" stroke="#451a03" stroke-width="1.4"/>
-              <path d="M111 74 L134 60 L121 82 Z" fill="#dc2626" stroke="#451a03" stroke-width="1.4"/>
-              <path d="M58 95 L42 84 L64 89 Z" fill="#14b8a6" stroke="#451a03" stroke-width="1.4"/>
-              <path d="M116 84 L138 77 L122 93 Z" fill="#fef3c7" stroke="#451a03" stroke-width="1.4"/>
-
-              <!-- Round Cozy Porcupine Body -->
-              <ellipse cx="92" cy="96" rx="34" ry="27" fill="#78350f" stroke="#291206" stroke-width="2.6"/>
-              <!-- Soft Belly Patch -->
-              <ellipse cx="98" cy="103" rx="22" ry="17" fill="#b45309" opacity="0.7"/>
-
-              <!-- Cute Ears -->
-              <circle cx="80" cy="76" r="6" fill="#78350f" stroke="#291206" stroke-width="2"/>
-              <circle cx="80" cy="76" r="2.8" fill="#fde68a"/>
-              <circle cx="109" cy="75" r="6" fill="#78350f" stroke="#291206" stroke-width="2"/>
-              <circle cx="109" cy="75" r="2.8" fill="#fde68a"/>
-
-              <!-- Expressive Tan Face -->
-              <ellipse cx="98" cy="92" rx="22" ry="17" fill="#fde68a" stroke="#451a03" stroke-width="2"/>
-
-              <!-- Cherokee Woven Geometric Headband -->
-              <path d="M77 82 Q98 76 119 82 L117 87 Q98 81 79 87 Z" fill="#dc2626" stroke="#291206" stroke-width="1.2"/>
-              <polygon points="88,82 91,79.5 94,82 91,84.5" fill="#f59e0b"/>
-              <polygon points="98,81 101,78.5 104,81 101,83.5" fill="#14b8a6"/>
-              <polygon points="108,82 111,79.5 114,82 111,84.5" fill="#fef3c7"/>
-
-              <!-- Lively Sparkling Eyes -->
-              <circle cx="90" cy="92" r="3.4" fill="#0a0c0e"/>
-              <circle cx="91.2" cy="90.8" r="1.2" fill="#ffffff"/>
-              <circle cx="107" cy="92" r="3.4" fill="#0a0c0e"/>
-              <circle cx="108.2" cy="90.8" r="1.2" fill="#ffffff"/>
-
-              <!-- Rosy Cheeks, Button Nose & Happy Grin -->
-              <ellipse cx="83" cy="97" rx="3.4" ry="2" fill="#dc2626" opacity="0.35"/>
-              <ellipse cx="114" cy="97" rx="3.4" ry="2" fill="#dc2626" opacity="0.35"/>
-              <ellipse cx="99" cy="96.5" rx="4.2" ry="3" fill="#291206"/>
-              <ellipse cx="98" cy="95.6" rx="1.3" ry="0.8" fill="#ffffff" opacity="0.7"/>
-              <path d="M93.5 101.5 Q99 106 104.5 101.5" stroke="#291206" stroke-width="2" stroke-linecap="round"/>
-
-              <!-- Cherokee Beaded Collar / Medallion -->
-              <path d="M78 109 Q98 117 118 109 L115 114 Q98 122 81 114 Z" fill="#dc2626"/>
-              <polygon points="94,115 98,111.5 102,115 98,118.5" fill="#14b8a6" stroke="#fef3c7" stroke-width="0.9"/>
-
-              <!-- Little Paws Holding Mini Docker Container -->
-              <rect x="108" y="103" width="26" height="17" rx="3.5" fill="#0ea5e9" stroke="#fef3c7" stroke-width="2"/>
-              <line x1="114.5" y1="106" x2="114.5" y2="117" stroke="#fef3c7" stroke-width="1.6"/>
-              <line x1="121" y1="106" x2="121" y2="117" stroke="#fef3c7" stroke-width="1.6"/>
-              <line x1="127.5" y1="106" x2="127.5" y2="117" stroke="#fef3c7" stroke-width="1.6"/>
-              <circle cx="109" cy="112" r="4.2" fill="#92400e" stroke="#291206" stroke-width="1.6"/>
-              <circle cx="133" cy="112" r="4.2" fill="#92400e" stroke="#291206" stroke-width="1.6"/>
-
-              <!-- Feet -->
-              <ellipse cx="78" cy="123" rx="7" ry="4" fill="#451a03"/>
-              <ellipse cx="102" cy="123" rx="7" ry="4" fill="#451a03"/>
-            </g>
-
-            <!-- Ground Shadow -->
-            <ellipse cx="96" cy="133" rx="48" ry="5" fill="#000000" opacity="0.4"/>
-          </svg>
+        <div class="mascot-wrap">
+          <img
+            class="mascot-img"
+            src="/mascot.jpg"
+            alt="Native Homelabs Cherokee Warrior Porcupine and Desert Cacti Mascots"
+          />
         </div>
       </section>
 
@@ -788,6 +648,13 @@ class Handler(BaseHTTPRequestHandler):
                 200,
                 "text/css; charset=utf-8",
                 STYLES_CSS.encode("utf-8"),
+            )
+            return
+        if self.path == "/mascot.jpg":
+            self._send_bytes(
+                200,
+                "image/jpeg",
+                MASCOT_BYTES,
             )
             return
         if self.path == "/app.js":

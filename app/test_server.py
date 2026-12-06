@@ -37,7 +37,7 @@ class TestServer(unittest.TestCase):
         self.assertIn("Osiyo", html)
         self.assertIn("ᎣᏏᏲ", html)
         self.assertIn("Porcupine", html)
-        self.assertIn("cactus-left", html)
+        self.assertIn('src="/mascot.jpg"', html)
         self.assertIn("Security Testing &amp; Evaluation Report Card", html)
         self.assertIn("<svg", html)
         self.assertIn('href="/styles.css"', html)
