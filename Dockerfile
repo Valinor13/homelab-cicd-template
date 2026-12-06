@@ -8,8 +8,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /srv/app
 
-# Create a dedicated non-root user and group
-RUN addgroup -S -g 10001 appgroup \
+# Patch Alpine OS packages and create a dedicated non-root user and group
+RUN apk upgrade --no-cache \
+    && addgroup -S -g 10001 appgroup \
     && adduser -S -u 10001 -G appgroup -h /srv/app -s /sbin/nologin appuser
 
 COPY --chown=appuser:appgroup app/ ./app/
@@ -21,6 +22,13 @@ RUN python -m unittest discover -s app -v
 
 # --- Runtime stage ---
 FROM base AS runtime
+
+# Remove unused packaging tooling (pip/ensurepip/setuptools) to minimize CVE surface in runtime
+RUN rm -rf /usr/local/lib/python*/site-packages/pip* \
+           /usr/local/lib/python*/site-packages/setuptools* \
+           /usr/local/lib/python*/site-packages/wheel* \
+           /usr/local/lib/python*/ensurepip \
+           /usr/local/bin/pip*
 
 ARG APP_VERSION=0.1.0-dev
 ARG SEC_BUILD_SHA=local-dev
@@ -55,6 +63,6 @@ EXPOSE 8080
 USER appuser
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2)" || exit 1
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2)"]
 
 CMD ["python", "-m", "app.server"]
