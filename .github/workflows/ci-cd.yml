@@ -31,6 +31,13 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+permissions:
+  contents: write
+  packages: write
+  security-events: write
+  id-token: write
+  attestations: write
+
 jobs:
   pipeline:
     # Calls the central reusable workflow. Update @v1 when you release a new major template version.
@@ -58,12 +65,12 @@ jobs:
       enable_sast: true                   # Semgrep SAST (OWASP Top 10 + security-audit, fails on High/Medium)
       enable_dast: true                   # OWASP ZAP Baseline against live container (fails on High/Medium)
       dast_port: "8080"                   # Container HTTP port for ZAP scan
-      run_full_pentest: ${{ inputs.run_full_pentest || false }}
+      run_full_pentest: ${{ inputs.run_full_pentest == true }}
       require_togaf_docs: true            # Publishes docs/togaf/STATUS.md into every CI run summary
 
       # --- Environment Promotion (dev -> test -> prod) ---
       # Deploy steps auto-skip safely until DEPLOY_HOST & SSH_PRIVATE_KEY are set per GitHub Environment.
       enable_deploy: true
-      target_environment: ${{ inputs.target_environment || 'auto' }}
+      target_environment: ${{ inputs.target_environment != '' && inputs.target_environment || 'auto' }}
       healthcheck_path: "/healthz"
     secrets: inherit
