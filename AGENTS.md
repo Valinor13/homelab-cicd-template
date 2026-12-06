@@ -15,6 +15,7 @@ description: Rules, TOGAF ADM cadence, and reusable skills for containerized hom
 - **Incorporate Realistic Seed Data (Phase G)**: Whenever an app has state, a database, or an interactive UI, include idempotent local seed data/fixtures triggered via `compose.dev.yml` (`SEED_DATA=true`) so the user can test a realistic app immediately—and ensure `compose.yml` (production) never loads seed data.
 
 ## Container & CI/CD Engineering Standards
+- **Zero Machine or User Hardcoding**: Never hardcode personal names, local OS user paths (`C:\Users\...`, `/home/...`), hostnames, or LAN IPs in code, scripts, workflows, or skills. Always derive paths from `$HOME`/relative paths, identity from `gh api user`, and host config from `.env` or GitHub Environment variables so any repo works cleanly on a new computer or for a teammate/friend.
 - **Build Once, Promote Digest**: Promote the exact immutable `registry/image@sha256:...` digest from `dev` -> `test` -> `prod`.
 - **Container Hardening**: Non-root user, `read_only: true` (where compatible), `cap_drop: [ALL]`, `no-new-privileges:true`, log rotation, and `/healthz`.
 - **Security Gate**: Never disable Trivy or Hadolint to bypass failures. Fix root causes or propose a time-bounded waiver in `.trivyignore` for executive approval.

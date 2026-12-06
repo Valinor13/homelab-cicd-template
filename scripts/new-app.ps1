@@ -2,11 +2,11 @@
 .SYNOPSIS
     Creates a new standalone app repository from porcupinecactus/homelab-cicd-template,
     bootstraps its dev/test/prod GitHub Environments, clones it locally, and stamps
-    the app name into TOGAF collateral and starter config.
+    the app name and owner into TOGAF collateral and starter config.
 .EXAMPLE
     .\scripts\new-app.ps1 -AppName "media-tracker"
 .EXAMPLE
-    .\scripts\new-app.ps1 -AppName "budget-api" -Visibility public -RequireProdApproval
+    .\scripts\new-app.ps1 -AppName "budget-api" -Visibility public
 #>
 
 param(
@@ -18,14 +18,20 @@ param(
     [string]$Visibility = "private",
 
     [string]$TemplateRepo = "porcupinecactus/homelab-cicd-template",
-    [string]$WorkspaceParent = "C:\Users\natha\.gemini\antigravity\scratch",
+    [string]$WorkspaceParent = (Join-Path $HOME ".gemini\antigravity\scratch"),
     [bool]$RequireProdApproval = $true
 )
 
 $ErrorActionPreference = "Stop"
 
 $owner = (gh api user --jq ".login").Trim()
+$displayName = (gh api user --jq '.name // .login').Trim()
 $fullRepo = "$owner/$AppName"
+
+if (-not (Test-Path $WorkspaceParent)) {
+    New-Item -ItemType Directory -Force -Path $WorkspaceParent | Out-Null
+}
+
 $targetDir = Join-Path $WorkspaceParent $AppName
 
 if (Test-Path $targetDir) {
@@ -47,10 +53,13 @@ if (Test-Path $envScript) {
     & $envScript -Repo $fullRepo -RequireProdApproval:$RequireProdApproval
 }
 
-Write-Host "`n=== 4/4: Stamping app name into TOGAF collateral and .env.example ===" -ForegroundColor Cyan
+Write-Host "`n=== 4/4: Stamping app name and owner into TOGAF collateral and .env.example ===" -ForegroundColor Cyan
 $statusPath = Join-Path $targetDir "docs\togaf\STATUS.md"
 if (Test-Path $statusPath) {
-    (Get-Content $statusPath -Raw).Replace("<Replace with App Name>", $AppName) | Set-Content $statusPath -NoNewline
+    $statusContent = (Get-Content $statusPath -Raw)
+    $statusContent = $statusContent.Replace("<Replace with App Name>", $AppName)
+    $statusContent = $statusContent.Replace("<Replace with Sponsor / PM Name>", $displayName)
+    $statusContent | Set-Content $statusPath -NoNewline
 }
 
 $prelimPath = Join-Path $targetDir "docs\togaf\00-preliminary.md"
@@ -65,5 +74,5 @@ if (Test-Path $envExamplePath) {
 
 Write-Host "`nReady! Next steps:" -ForegroundColor Green
 Write-Host "  1. Open $targetDir as your active workspace in Antigravity IDE."
-Write-Host "  2. Tell Antigravity: 'Let's start the TOGAF ADM Preliminary & Phase A review for $AppName.'"
-Write-Host "  3. Test locally anytime with: .\scripts\test-local.ps1 -KeepRunning"
+Write-Host "  2. Tell Antigravity: 'Let's start the TOGAF ADM Preliminary & Phases A-D Design Brief for $AppName.'"
+Write-Host "  3. Test locally anytime with: .\scripts\test-local.ps1 -KeepRunning (Windows) or ./scripts/test-local.sh --keep-running (macOS/Linux)"

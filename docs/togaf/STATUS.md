@@ -1,7 +1,7 @@
 # TOGAF ADM Architecture Progress Tracker
 
 > **App Name:** `<Replace with App Name>`
-> **Executive Sponsor / PM:** Nathan Vann
+> **Executive Sponsor / PM:** `<Replace with Sponsor / PM Name>`
 > **Current Active Gate:** Preliminary
 > **Target Release:** `v0.1.0`
 

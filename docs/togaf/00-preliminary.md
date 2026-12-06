@@ -8,6 +8,7 @@
 2. **Secure by Default**: Non-root runtime, read-only root filesystem, least-privilege capabilities, zero secrets in Git, Trivy + Hadolint security gates.
 3. **Build Once, Promote Digest**: Immutable `@sha256` promotion across `dev` -> `test` -> `prod`.
 4. **Loose Coupling**: One GitHub repo per app; integrate across homelab services via explicit APIs, queues, or Docker networks.
+5. **Zero Machine or User Hardcoding**: Never hardcode local OS paths, personal names, hostnames, or LAN IPs into source, scripts, or docs—every repo must build and run cleanly on a brand-new machine or for another developer.
 
 ## Repository & Pipeline Configuration
 - **GitHub Repo:** `<owner>/<repo>`

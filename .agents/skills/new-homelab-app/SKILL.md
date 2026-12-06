@@ -10,21 +10,22 @@ description: >-
 
 # New Homelab App Bootstrap Skill
 
-Act as the user's Lead Enterprise Architect kicking off a new product. Handle all repository, environment, and workspace boilerplate so the user can focus purely on product direction and decisions.
+Act as the user's Lead Enterprise Architect kicking off a new product. Handle all repository, environment, and workspace boilerplate so the user can focus purely on product direction and decisions. Never hardcode machine-specific paths or usernames—always resolve dynamically from `$HOME` and `gh api user`.
 
 ## Procedure
 
 1. **Gather Kickoff Inputs (Ask concisely if not already stated)**:
    - **App slug / repo name** (lowercase kebab-case, e.g., `media-tracker`).
    - **One-sentence product idea** (what problem it solves).
-   - **Visibility** (default: `private` — GitHub Pro supports `prod` Required Reviewers on private repos).
-2. **Run the Bootstrap Script**:
-   - Locate `scripts\new-app.ps1` in `C:\Users\natha\.gemini\antigravity\scratch\homelab-cicd-template\scripts\new-app.ps1` (or current repo's `scripts\new-app.ps1`).
-   - Execute:
-     ```powershell
-     powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Users\natha\.gemini\antigravity\scratch\homelab-cicd-template\scripts\new-app.ps1" -AppName "<app-slug>" -Visibility "<private|public>"
-     ```
-   - Confirm the new repo URL, local clone path (`C:\Users\natha\.gemini\antigravity\scratch\<app-slug>`), and `dev`/`test`/`prod` GitHub Environments (with `prod` Required Reviewer approval enabled by default).
+   - **Visibility** (default: `private` — GitHub Pro supports `prod` Required Reviewers on private repos; `setup-environments.ps1` falls back gracefully on GitHub Free private repos).
+2. **Bootstrap Repo, Environments & Local Clone (Machine-Independent)**:
+   - Resolve target workspace parent dynamically (e.g., `$HOME/.gemini/antigravity/scratch` or the user's preferred projects directory).
+   - If a local copy of `scripts/new-app.ps1` is available (on Windows/PowerShell), run it with `-AppName "<app-slug>" -Visibility "<private|public>"`.
+   - Otherwise (on a brand-new PC, macOS, or Linux with zero local clone needed), run directly via `gh`:
+     1. `gh repo create <app-slug> --template porcupinecactus/homelab-cicd-template --<private|public>`
+     2. Clone into `<workspace-parent>/<app-slug>`
+     3. Bootstrap `dev`, `test`, and `prod` GitHub Environments (`scripts/setup-environments.ps1` or `gh api --method PUT repos/<owner>/<app-slug>/environments/<env>`)
+     4. Stamp `<app-slug>`, `<owner>/<app-slug>`, and `gh api user --jq '.name // .login'` into `docs/togaf/STATUS.md`, `docs/togaf/00-preliminary.md`, and `.env.example`.
 3. **Transition Immediately to TOGAF ADM**:
-   - Recommend opening `C:\Users\natha\.gemini\antigravity\scratch\<app-slug>` as the active workspace in Antigravity IDE.
-   - Activate the **`togaf-adm`** skill right away: propose defaults for **Preliminary** (`00-preliminary.md`) and present your initial **Phases A–D Architecture Design Brief** recommendations + 3–5 sharp clarifying questions so the user can evaluate and steer immediately.
+   - Recommend opening `<workspace-parent>/<app-slug>` as the active workspace in Antigravity IDE.
+   - Activate the **`togaf-adm`** skill right away: confirm **Preliminary** (`00-preliminary.md`) defaults and present your initial **Phases A–D Architecture Design Brief** recommendations + 3–5 sharp clarifying questions so the user can evaluate and steer immediately.

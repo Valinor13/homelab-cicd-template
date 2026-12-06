@@ -92,11 +92,18 @@ During deployment, `deploy/deploy.sh` pulls the exact immutable `image@sha256:..
 Run the one-command PM/Executive verification script (checks TOGAF docs, validates Compose, runs containerized unit tests, boots the hardened app, and probes `/healthz`):
 
 ```powershell
-# Automated pass/fail check (cleans up automatically)
+# Windows — Automated pass/fail check (cleans up automatically)
 .\scripts\test-local.ps1
 
-# Keep container running at http://localhost:8080 for hands-on testing
+# Windows — Keep container running at http://localhost:8080 for hands-on testing
 .\scripts\test-local.ps1 -KeepRunning
+```
+
+On macOS, Linux, or WSL:
+
+```bash
+./scripts/test-local.sh
+./scripts/test-local.sh --keep-running
 ```
 
 Or run Docker Compose commands directly:
