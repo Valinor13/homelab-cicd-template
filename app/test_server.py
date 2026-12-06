@@ -12,7 +12,8 @@ class TestServer(unittest.TestCase):
     def test_health_payload_reports_ok(self) -> None:
         payload = build_health_payload()
         self.assertEqual(payload["status"], "ok")
-        self.assertEqual(payload["brand"], "Vann Home Labs")
+        self.assertEqual(payload["brand"], "Native Homelabs")
+        self.assertIn("Osiyo", payload["greeting"])
         self.assertIn("app", payload)
         self.assertIn("environment", payload)
         self.assertIn("version", payload)
@@ -20,6 +21,7 @@ class TestServer(unittest.TestCase):
 
     def test_evaluations_payload_includes_all_gates(self) -> None:
         payload = build_evaluations_payload()
+        self.assertEqual(payload["brand"], "Native Homelabs")
         check_ids = {item["id"] for item in payload["checks"]}
         self.assertIn("runtime_hardening", check_ids)
         self.assertIn("unit_and_compose", check_ids)
@@ -28,10 +30,12 @@ class TestServer(unittest.TestCase):
         self.assertIn("trivy_scan", check_ids)
         self.assertIn("dast_zap", check_ids)
 
-    def test_landing_page_renders_vann_home_labs_and_report_card(self) -> None:
+    def test_landing_page_renders_native_homelabs_and_osiyo_banner(self) -> None:
         html = render_landing_page()
-        self.assertIn("Vann", html)
-        self.assertIn("Home Labs", html)
+        self.assertIn("Native", html)
+        self.assertIn("Homelabs", html)
+        self.assertIn("Osiyo", html)
+        self.assertIn("ᎣᏏᏲ", html)
         self.assertIn("Security Testing &amp; Evaluation Report Card", html)
         self.assertIn("<svg", html)
         self.assertIn('href="/styles.css"', html)

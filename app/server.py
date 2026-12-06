@@ -1,8 +1,8 @@
-"""Vann Home Labs starter HTTP service.
+"""Native Homelabs starter HTTP service.
 
-Serves a branded Vann Home Labs landing page on `/` confirming the container
-template is working alongside a live Security & Evaluation Report Card, plus
-JSON endpoints on `/healthz`, `/api/status`, and `/api/evaluations`.
+Serves a Cherokee-inspired Native Homelabs landing page on `/` with an Osiyo
+welcome banner, dinosaur mascot, and live Security & Evaluation Report Card,
+plus JSON endpoints on `/healthz`, `/api/status`, and `/api/evaluations`.
 """
 
 from html import escape
@@ -103,7 +103,8 @@ def build_evaluations_payload() -> dict:
     ]
 
     return {
-        "brand": "Vann Home Labs",
+        "brand": "Native Homelabs",
+        "greeting": "Osiyo (ᎣᏏᏲ)",
         "app": APP_NAME,
         "environment": APP_ENV,
         "version": APP_VERSION,
@@ -116,7 +117,8 @@ def build_evaluations_payload() -> dict:
 def build_health_payload() -> dict:
     return {
         "status": "ok",
-        "brand": "Vann Home Labs",
+        "brand": "Native Homelabs",
+        "greeting": "Osiyo (ᎣᏏᏲ)",
         "app": APP_NAME,
         "environment": APP_ENV,
         "version": APP_VERSION,
@@ -125,29 +127,33 @@ def build_health_payload() -> dict:
 
 
 STYLES_CSS = """:root {
-  --bg: #071013;
-  --panel: #0f1d22;
-  --panel-border: #1e3a3a;
+  --bg: #0a0c0e;
+  --panel: #12171b;
+  --panel-border: #2a3338;
+  --turquoise: #14b8a6;
+  --turquoise-soft: rgba(20, 184, 166, 0.15);
   --emerald: #22c55e;
   --emerald-soft: rgba(34, 197, 94, 0.14);
-  --amber: #f59e0b;
-  --amber-soft: rgba(245, 158, 11, 0.16);
+  --ochre: #f59e0b;
+  --ochre-soft: rgba(245, 158, 11, 0.16);
+  --crimson: #dc2626;
+  --crimson-soft: rgba(220, 38, 38, 0.18);
   --sky: #38bdf8;
   --sky-soft: rgba(56, 189, 248, 0.14);
-  --red: #f87171;
-  --red-soft: rgba(248, 113, 113, 0.16);
-  --text: #ecfdf5;
-  --muted: #94b4ad;
+  --text: #fef3c7;
+  --text-bright: #fffbeb;
+  --muted: #a3b3b8;
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 body {
   min-height: 100vh;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   background:
-    radial-gradient(circle at 15% 20%, rgba(34, 197, 94, 0.15), transparent 42%),
-    radial-gradient(circle at 85% 80%, rgba(245, 158, 11, 0.12), transparent 45%),
+    radial-gradient(circle at 12% 18%, rgba(20, 184, 166, 0.16), transparent 42%),
+    radial-gradient(circle at 86% 22%, rgba(220, 38, 38, 0.12), transparent 38%),
+    radial-gradient(circle at 82% 84%, rgba(245, 158, 11, 0.14), transparent 44%),
     var(--bg);
-  color: var(--text);
+  color: var(--text-bright);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -155,12 +161,74 @@ body {
 }
 .card {
   width: 100%;
-  max-width: 820px;
-  background: linear-gradient(160deg, rgba(15, 29, 34, 0.96), rgba(9, 20, 24, 0.98));
+  max-width: 840px;
+  background: linear-gradient(165deg, rgba(19, 24, 29, 0.97), rgba(11, 14, 17, 0.99));
   border: 1px solid var(--panel-border);
   border-radius: 20px;
-  padding: 30px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+  box-shadow: 0 26px 65px rgba(0, 0, 0, 0.62);
+}
+.weave-strip {
+  display: block;
+  width: 100%;
+  height: 14px;
+}
+.card-body {
+  padding: 24px 30px 28px;
+}
+.osiyo-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  background: linear-gradient(90deg, rgba(220, 38, 38, 0.18), rgba(245, 158, 11, 0.16), rgba(20, 184, 166, 0.16));
+  border: 1px solid rgba(245, 158, 11, 0.38);
+  border-radius: 12px;
+  padding: 10px 16px;
+  margin-bottom: 22px;
+}
+.osiyo-greeting {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+.syllabary {
+  font-size: 16px;
+  color: var(--ochre);
+  letter-spacing: 0.04em;
+}
+.status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--turquoise);
+  background: var(--turquoise-soft);
+  border: 1px solid rgba(20, 184, 166, 0.35);
+  padding: 5px 11px;
+  border-radius: 999px;
+}
+.pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--turquoise);
+  box-shadow: 0 0 0 0 rgba(20, 184, 166, 0.7);
+  animation: pulse 2s infinite;
+}
+@keyframes pulse {
+  0% { box-shadow: 0 0 0 0 rgba(20, 184, 166, 0.7); }
+  70% { box-shadow: 0 0 0 10px rgba(20, 184, 166, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(20, 184, 166, 0); }
 }
 .top {
   display: flex;
@@ -168,64 +236,39 @@ body {
   justify-content: space-between;
   gap: 24px;
   flex-wrap: wrap;
-  border-bottom: 1px solid rgba(148, 180, 173, 0.15);
+  border-bottom: 1px solid rgba(245, 158, 11, 0.16);
   padding-bottom: 22px;
 }
 .brand-col { flex: 1; min-width: 260px; }
-.eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--emerald);
-  background: var(--emerald-soft);
-  border: 1px solid rgba(34, 197, 94, 0.35);
-  padding: 6px 12px;
-  border-radius: 999px;
-  margin-bottom: 12px;
-}
-.pulse {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--emerald);
-  box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7);
-  animation: pulse 2s infinite;
-}
-@keyframes pulse {
-  0% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7); }
-  70% { box-shadow: 0 0 0 10px rgba(34, 197, 94, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0); }
-}
 h1 {
-  font-size: 32px;
-  line-height: 1.15;
+  font-size: 34px;
+  line-height: 1.12;
   letter-spacing: -0.02em;
-  margin-bottom: 8px;
+  margin-bottom: 10px;
+  color: var(--text-bright);
 }
-h1 span { color: var(--amber); }
+h1 span { color: var(--ochre); }
 .subtitle {
   color: var(--muted);
   font-size: 15px;
   line-height: 1.5;
 }
 .dino-wrap {
-  width: 140px;
-  height: 140px;
+  width: 152px;
+  height: 152px;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: radial-gradient(circle, rgba(34, 197, 94, 0.18), rgba(15, 29, 34, 0.2) 70%);
-  border: 1px solid rgba(34, 197, 94, 0.25);
+  background:
+    radial-gradient(circle at 24% 24%, rgba(245, 158, 11, 0.22), transparent 55%),
+    radial-gradient(circle at 65% 65%, rgba(20, 184, 166, 0.2), rgba(14, 18, 22, 0.4) 75%);
+  border: 1px solid rgba(245, 158, 11, 0.35);
   border-radius: 20px;
   flex-shrink: 0;
 }
 .dino-svg {
-  width: 118px;
-  height: 118px;
+  width: 132px;
+  height: 132px;
   animation: float 3.2s ease-in-out infinite;
 }
 @keyframes float {
@@ -239,8 +282,8 @@ h1 span { color: var(--amber); }
   margin: 20px 0;
 }
 .stat {
-  background: rgba(7, 16, 19, 0.65);
-  border: 1px solid rgba(148, 180, 173, 0.16);
+  background: rgba(10, 12, 14, 0.68);
+  border: 1px solid rgba(163, 179, 184, 0.16);
   border-radius: 12px;
   padding: 13px 14px;
 }
@@ -257,11 +300,11 @@ h1 span { color: var(--amber); }
   word-break: break-word;
 }
 .badge-green { color: var(--emerald); }
-.badge-amber { color: var(--amber); }
+.badge-amber { color: var(--ochre); }
 
 .sec-panel {
-  background: rgba(7, 16, 19, 0.72);
-  border: 1px solid rgba(34, 197, 94, 0.22);
+  background: rgba(10, 12, 14, 0.74);
+  border: 1px solid rgba(20, 184, 166, 0.26);
   border-radius: 14px;
   padding: 16px 18px;
   margin-bottom: 20px;
@@ -296,14 +339,15 @@ h1 span { color: var(--amber); }
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  background: rgba(15, 29, 34, 0.65);
-  border: 1px solid rgba(148, 180, 173, 0.14);
+  background: rgba(19, 24, 29, 0.72);
+  border: 1px solid rgba(163, 179, 184, 0.15);
   border-radius: 10px;
   padding: 10px 12px;
 }
 .sec-name {
   font-size: 13px;
   font-weight: 600;
+  color: var(--text-bright);
   margin-bottom: 3px;
 }
 .sec-summary {
@@ -327,9 +371,9 @@ h1 span { color: var(--amber); }
   border: 1px solid rgba(34, 197, 94, 0.35);
 }
 .pill-pending {
-  color: var(--amber);
-  background: var(--amber-soft);
-  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: var(--ochre);
+  background: var(--ochre-soft);
+  border: 1px solid rgba(245, 158, 11, 0.38);
 }
 .pill-info {
   color: var(--sky);
@@ -337,9 +381,9 @@ h1 span { color: var(--amber); }
   border: 1px solid rgba(56, 189, 248, 0.35);
 }
 .pill-fail {
-  color: var(--red);
-  background: var(--red-soft);
-  border: 1px solid rgba(248, 113, 113, 0.4);
+  color: #f87171;
+  background: var(--crimson-soft);
+  border: 1px solid rgba(220, 38, 38, 0.45);
 }
 
 .actions {
@@ -350,9 +394,9 @@ h1 span { color: var(--amber); }
 }
 button, a.btn {
   appearance: none;
-  border: 1px solid rgba(34, 197, 94, 0.45);
-  background: var(--emerald-soft);
-  color: var(--text);
+  border: 1px solid rgba(20, 184, 166, 0.48);
+  background: var(--turquoise-soft);
+  color: var(--text-bright);
   font-size: 13px;
   font-weight: 600;
   padding: 9px 14px;
@@ -362,25 +406,25 @@ button, a.btn {
   transition: transform 0.12s ease, background 0.15s ease;
 }
 button:hover, a.btn:hover {
-  background: rgba(34, 197, 94, 0.25);
+  background: rgba(20, 184, 166, 0.28);
   transform: translateY(-1px);
 }
 button.secondary {
-  border-color: rgba(245, 158, 11, 0.5);
-  background: var(--amber-soft);
+  border-color: rgba(245, 158, 11, 0.52);
+  background: var(--ochre-soft);
 }
 button.secondary:hover {
   background: rgba(245, 158, 11, 0.28);
 }
 .roar-box {
   margin-top: 16px;
-  background: rgba(7, 16, 19, 0.8);
-  border: 1px dashed rgba(148, 180, 173, 0.28);
+  background: rgba(10, 12, 14, 0.85);
+  border: 1px dashed rgba(245, 158, 11, 0.34);
   border-radius: 12px;
   padding: 13px 15px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12.5px;
-  color: #a7f3d0;
+  color: #99f6e4;
   min-height: 46px;
   display: flex;
   align-items: center;
@@ -399,10 +443,10 @@ button.secondary:hover {
 
 APP_JS = """const out = document.getElementById("output");
 const quips = [
-  "ROAR! Non-root T-Rex verified — zero CVEs detected in this sector.",
+  "Osiyo! Non-root T-Rex verified — zero CVEs detected in this sector.",
   "STOMP! Immutable @sha256 fossil ready for dev -> test -> prod promotion.",
-  "RAWR! Strict CSP & read-only root filesystem engaged. Raptors blocked.",
-  "CHOMP! OWASP ZAP + Semgrep SAST standing guard over Vann Home Labs."
+  "Wado! Strict CSP & read-only root filesystem engaged. Raptors blocked.",
+  "CHOMP! OWASP ZAP + Semgrep SAST standing guard over Native Homelabs."
 ];
 let qIdx = 0;
 
@@ -467,84 +511,132 @@ def render_landing_page() -> str:
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Vann Home Labs — {app_name}</title>
+  <title>Native Homelabs — {app_name}</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
   <main class="card">
-    <section class="top">
-      <div class="brand-col">
-        <div class="eyebrow"><span class="pulse"></span> Template Online &amp; Stomping</div>
-        <h1>Vann <span>Home Labs</span></h1>
-        <p class="subtitle">
-          Your hardened Docker, TOGAF &amp; SAST/DAST CI/CD container template is up, healthy, and reporting live security &amp; evaluation status.
-        </p>
-      </div>
-      <div class="dino-wrap" aria-label="Vann Home Labs Dinosaur Mascot">
-        <svg class="dino-svg" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <polygon points="44,34 52,24 56,36" fill="#f59e0b"/>
-          <polygon points="35,48 41,38 47,48" fill="#f59e0b"/>
-          <polygon points="28,64 32,54 40,62" fill="#f59e0b"/>
-          <polygon points="22,78 25,69 34,75" fill="#f59e0b"/>
-          <path d="M16 92 C24 88, 30 78, 36 68 C40 54, 46 38, 60 32 L88 32 C98 32, 106 39, 106 48 C106 56, 99 61, 90 61 L78 61 L78 67 L88 67 C91 67, 93 69, 93 72 C93 75, 91 77, 88 77 L74 77 L74 96 C74 102, 70 106, 64 106 L58 106 L58 92 L46 92 L46 106 L38 106 L38 92 C28 96, 19 97, 16 92 Z" fill="#22c55e" stroke="#0b3b24" stroke-width="3" stroke-linejoin="round"/>
-          <path d="M56 62 C52 72, 52 84, 56 90 L68 90 L68 62 Z" fill="#86efac" opacity="0.65"/>
-          <circle cx="84" cy="43" r="4.5" fill="#071013"/>
-          <circle cx="85.5" cy="41.5" r="1.5" fill="#ffffff"/>
-          <path d="M88 53 L103 53" stroke="#071013" stroke-width="2.5" stroke-linecap="round"/>
-          <polygon points="92,53 95,58 98,53" fill="#ffffff"/>
-          <rect x="86" y="70" width="24" height="16" rx="3" fill="#0ea5e9" stroke="#e0f2fe" stroke-width="2"/>
-          <line x1="92" y1="73" x2="92" y2="83" stroke="#e0f2fe" stroke-width="1.5"/>
-          <line x1="98" y1="73" x2="98" y2="83" stroke="#e0f2fe" stroke-width="1.5"/>
-          <line x1="104" y1="73" x2="104" y2="83" stroke="#e0f2fe" stroke-width="1.5"/>
-          <ellipse cx="58" cy="112" rx="36" ry="5" fill="#000000" opacity="0.35"/>
-        </svg>
-      </div>
-    </section>
+    <svg class="weave-strip" viewBox="0 0 840 14" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <pattern id="cherokee-weave" width="42" height="14" patternUnits="userSpaceOnUse">
+          <rect width="42" height="14" fill="#12171b"/>
+          <polygon points="0,7 10.5,1 21,7 10.5,13" fill="#dc2626"/>
+          <polygon points="5,7 10.5,3.5 16,7 10.5,10.5" fill="#f59e0b"/>
+          <polygon points="21,7 31.5,1 42,7 31.5,13" fill="#14b8a6"/>
+          <polygon points="26,7 31.5,3.5 37,7 31.5,10.5" fill="#fef3c7"/>
+        </pattern>
+      </defs>
+      <rect width="840" height="14" fill="url(#cherokee-weave)"/>
+    </svg>
 
-    <section class="grid">
-      <div class="stat">
-        <div class="stat-label">Application</div>
-        <div class="stat-value">{app_name}</div>
+    <div class="card-body">
+      <div class="osiyo-banner" role="banner">
+        <div class="osiyo-greeting">
+          <span class="syllabary" lang="chr">ᎣᏏᏲ</span>
+          <span>&bull; Osiyo &mdash; Welcome to Native Homelabs</span>
+        </div>
+        <div class="status-chip"><span class="pulse"></span> Template Online &amp; Stomping</div>
       </div>
-      <div class="stat">
-        <div class="stat-label">Environment</div>
-        <div class="stat-value badge-green">{app_env}</div>
-      </div>
-      <div class="stat">
-        <div class="stat-label">Version</div>
-        <div class="stat-value">{app_version}</div>
-      </div>
-      <div class="stat">
-        <div class="stat-label">Seed Data</div>
-        <div class="stat-value {seed_class}">{seed_label}</div>
-      </div>
-    </section>
 
-    <section class="sec-panel" aria-label="Security and Evaluation Results">
-      <div class="sec-header">
-        <div class="sec-title">Security Testing &amp; Evaluation Report Card</div>
-        <div class="sec-meta">Build: {eval_sha} • Checked: {eval_time}</div>
-      </div>
-      <div class="sec-grid">
-        {checks_markup}
-      </div>
-    </section>
+      <section class="top">
+        <div class="brand-col">
+          <h1>Native <span>Homelabs</span></h1>
+          <p class="subtitle">
+            Your hardened Docker, TOGAF &amp; SAST/DAST CI/CD container template is up, healthy, and reporting live security &amp; evaluation status.
+          </p>
+        </div>
+        <div class="dino-wrap" aria-label="Native Homelabs Cherokee-Inspired Dinosaur Mascot">
+          <svg class="dino-svg" viewBox="0 0 136 136" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <!-- Seven-Pointed Cherokee Star (Seven Clans) -->
+            <polygon points="26,11 28.6,19.6 36.9,16.3 31.8,23.7 39.6,28.1 30.7,28.7 32.1,37.6 26,31 19.9,37.6 21.3,28.7 12.4,28.1 20.2,23.7 15.1,16.3 23.4,19.6" fill="#f59e0b" opacity="0.92"/>
+            <circle cx="26" cy="25" r="3" fill="#fef3c7"/>
 
-    <section class="actions">
-      <button type="button" id="pingBtn">Live Header &amp; /healthz Probe</button>
-      <button type="button" class="secondary" id="roarBtn">Dino Status Check</button>
-      <a class="btn" href="/api/evaluations">JSON /api/evaluations</a>
-      <a class="btn" href="/healthz">JSON /healthz</a>
-    </section>
+            <!-- Terracotta & Ochre Dorsal Plates -->
+            <polygon points="48,38 56,28 60,40" fill="#dc2626"/>
+            <polygon points="39,52 45,42 51,52" fill="#f59e0b"/>
+            <polygon points="32,68 36,58 44,66" fill="#dc2626"/>
+            <polygon points="26,82 29,73 38,79" fill="#f59e0b"/>
 
-    <div class="roar-box" id="output">
-      Ready — click "Live Header &amp; /healthz Probe" to inspect live headers and container latency.
+            <!-- Dinosaur Silhouette -->
+            <path d="M20 96 C28 92, 34 82, 40 72 C44 58, 50 42, 64 36 L92 36 C102 36, 110 43, 110 52 C110 60, 103 65, 94 65 L82 65 L82 71 L92 71 C95 71, 97 73, 97 76 C97 79, 95 81, 92 81 L78 81 L78 100 C78 106, 74 110, 68 110 L62 110 L62 96 L50 96 L50 110 L42 110 L42 96 C32 100, 23 101, 20 96 Z" fill="#10b981" stroke="#0b2e26" stroke-width="3" stroke-linejoin="round"/>
+
+            <!-- Turquoise Belly Highlight -->
+            <path d="M60 66 C56 76, 56 88, 60 94 L72 94 L72 66 Z" fill="#5eead4" opacity="0.55"/>
+
+            <!-- Cherokee Geometric Woven Sash / Medallion -->
+            <path d="M51 54 L76 74 L70 81 L46 61 Z" fill="#dc2626" stroke="#fef3c7" stroke-width="1.2"/>
+            <polygon points="56,62 60,59 64,63 60,66" fill="#f59e0b"/>
+            <polygon points="63,68 67,65 71,69 67,72" fill="#14b8a6"/>
+
+            <!-- Turquoise & Ochre Bead Headband -->
+            <path d="M64 38 L94 38 L96 42 L62 42 Z" fill="#dc2626"/>
+            <rect x="68" y="38.5" width="4" height="3" fill="#f59e0b"/>
+            <rect x="76" y="38.5" width="4" height="3" fill="#14b8a6"/>
+            <rect x="84" y="38.5" width="4" height="3" fill="#fef3c7"/>
+
+            <!-- Eye & Smile -->
+            <circle cx="88" cy="48" r="4.3" fill="#0a0c0e"/>
+            <circle cx="89.4" cy="46.6" r="1.4" fill="#ffffff"/>
+            <path d="M92 57 L107 57" stroke="#0a0c0e" stroke-width="2.4" stroke-linecap="round"/>
+            <polygon points="96,57 99,62 102,57" fill="#ffffff"/>
+
+            <!-- Mini Docker Container in Claw -->
+            <rect x="90" y="74" width="24" height="16" rx="3" fill="#0ea5e9" stroke="#fef3c7" stroke-width="2"/>
+            <line x1="96" y1="77" x2="96" y2="87" stroke="#fef3c7" stroke-width="1.5"/>
+            <line x1="102" y1="77" x2="102" y2="87" stroke="#fef3c7" stroke-width="1.5"/>
+            <line x1="108" y1="77" x2="108" y2="87" stroke="#fef3c7" stroke-width="1.5"/>
+
+            <!-- Ground Shadow -->
+            <ellipse cx="62" cy="117" rx="38" ry="5" fill="#000000" opacity="0.38"/>
+          </svg>
+        </div>
+      </section>
+
+      <section class="grid">
+        <div class="stat">
+          <div class="stat-label">Application</div>
+          <div class="stat-value">{app_name}</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Environment</div>
+          <div class="stat-value badge-green">{app_env}</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Version</div>
+          <div class="stat-value">{app_version}</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Seed Data</div>
+          <div class="stat-value {seed_class}">{seed_label}</div>
+        </div>
+      </section>
+
+      <section class="sec-panel" aria-label="Security and Evaluation Results">
+        <div class="sec-header">
+          <div class="sec-title">Security Testing &amp; Evaluation Report Card</div>
+          <div class="sec-meta">Build: {eval_sha} • Checked: {eval_time}</div>
+        </div>
+        <div class="sec-grid">
+          {checks_markup}
+        </div>
+      </section>
+
+      <section class="actions">
+        <button type="button" id="pingBtn">Live Header &amp; /healthz Probe</button>
+        <button type="button" class="secondary" id="roarBtn">Dino Status Check</button>
+        <a class="btn" href="/api/evaluations">JSON /api/evaluations</a>
+        <a class="btn" href="/healthz">JSON /healthz</a>
+      </section>
+
+      <div class="roar-box" id="output">
+        Osiyo! Click "Live Header &amp; /healthz Probe" to inspect live headers and container latency.
+      </div>
+
+      <footer class="footer">
+        <span>Hardened Container: Non-Root • Read-Only RootFS • Strict CSP</span>
+        <span>Native Homelabs • dev &rarr; test &rarr; prod</span>
+      </footer>
     </div>
-
-    <footer class="footer">
-      <span>Hardened Container: Non-Root • Read-Only RootFS • Strict CSP</span>
-      <span>Vann Home Labs • dev &rarr; test &rarr; prod</span>
-    </footer>
   </main>
 
   <script src="/app.js" defer></script>
@@ -556,7 +648,7 @@ def render_landing_page() -> str:
 class Handler(BaseHTTPRequestHandler):
     def version_string(self) -> str:
         # Avoid leaking Python/BaseHTTP runtime version banners to scanners
-        return "VannHomeLabs"
+        return "NativeHomelabs"
 
     def _send_bytes(self, status_code: int, content_type: str, body: bytes) -> None:
         self.send_response(status_code)
@@ -610,7 +702,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main() -> None:
     server = HTTPServer((HOST, PORT), Handler)
-    print(f"Starting Vann Home Labs — {APP_NAME} ({APP_VERSION}) in {APP_ENV} on :{PORT}", flush=True)
+    print(f"Starting Native Homelabs — {APP_NAME} ({APP_VERSION}) in {APP_ENV} on :{PORT}", flush=True)
     server.serve_forever()
 
 
