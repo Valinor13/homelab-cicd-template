@@ -215,8 +215,8 @@ jobs:
             semgrep scan \
               --config p/owasp-top-ten \
               --config p/security-audit \
-              --exclude-rule yaml.github-actions.security.github-actions-mutable-action-tag \
-              --exclude-rule yaml.github-actions.security.secrets-inherit \
+              --exclude-rule yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag \
+              --exclude-rule yaml.github-actions.security.secrets-inherit.secrets-inherit \
               --severity ERROR \
               --severity WARNING \
               --metrics=off \
