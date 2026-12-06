@@ -11,6 +11,7 @@ __pycache__
 data/
 volumes/
 deploy/
+docs/
 scripts/
 README.md
 AGENTS.md

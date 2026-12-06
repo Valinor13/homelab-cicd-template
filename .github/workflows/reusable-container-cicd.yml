@@ -93,6 +93,16 @@ on:
         type: string
         required: false
         default: "/healthz"
+      require_togaf_docs:
+        description: "Verify TOGAF ADM collateral (docs/togaf/STATUS.md & requirements.md) and publish status to run summary"
+        type: boolean
+        required: false
+        default: true
+      togaf_status_path:
+        description: "Path to the TOGAF ADM STATUS.md tracker"
+        type: string
+        required: false
+        default: "docs/togaf/STATUS.md"
     secrets:
       REGISTRY_USERNAME:
         description: "Registry username (optional when using ghcr.io with default GITHUB_TOKEN)"
@@ -132,6 +142,30 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Verify & publish TOGAF ADM architecture status
+        shell: bash
+        env:
+          REQUIRE_TOGAF: ${{ inputs.require_togaf_docs }}
+          STATUS_PATH: ${{ inputs.togaf_status_path }}
+        run: |
+          REQ_PATH="$(dirname "$STATUS_PATH")/requirements.md"
+          if [ -f "$STATUS_PATH" ]; then
+            {
+              echo "## TOGAF ADM Governance Collateral"
+              cat "$STATUS_PATH"
+              echo ""
+            } >> "$GITHUB_STEP_SUMMARY"
+            if [ ! -f "$REQ_PATH" ] && [ "$REQUIRE_TOGAF" = "true" ]; then
+              echo "::error::Missing TOGAF requirements matrix at ${REQ_PATH}"
+              exit 1
+            fi
+          elif [ "$REQUIRE_TOGAF" = "true" ]; then
+            echo "::error::Missing TOGAF ADM tracker at ${STATUS_PATH} (set require_togaf_docs: false to opt out)"
+            exit 1
+          else
+            echo "TOGAF collateral not present (require_togaf_docs=false); continuing."
+          fi
 
       - name: Scan repository for secrets & IaC/Dockerfile misconfigurations (Trivy FS)
         uses: aquasecurity/trivy-action@0.28.0

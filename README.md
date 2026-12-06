@@ -2,7 +2,9 @@
 
 A reusable, security-first **GitHub Actions CI/CD template** and **GitHub Template Repository** for containerized homelab applications.
 
-Each app lives in its own GitHub repository, inherits a hardened Docker + Compose baseline, and calls the central reusable workflow (`reusable-container-cicd.yml`) with per-app settings for registry, image name, CPU architectures, tests, and **`dev` → `test` → `prod`** promotion.
+Each app lives in its own GitHub repository, inherits a hardened Docker + Compose baseline and an integrated **TOGAF ADM** architecture workflow (`.agents/skills/togaf-adm/` + `docs/togaf/`), and calls the central reusable workflow (`reusable-container-cicd.yml`) with per-app settings for registry, image name, CPU architectures, tests, and **`dev` → `test` → `prod`** promotion.
+
+> See [docs/architecture.md](./docs/architecture.md) for full architecture, sequence, and TOGAF ADM diagrams.
 
 ## Pipeline Architecture
 
@@ -27,12 +29,20 @@ flowchart LR
 
 ## Creating a New App Repo From This Template
 
-Once this template repo is published on GitHub (and marked as a Template Repository):
+Once this template repo is published on GitHub (and marked as a Template Repository), spin up a new app repo, bootstrap its `dev`/`test`/`prod` environments, and clone it in **one command**:
+
+```powershell
+.\scripts\new-app.ps1 -AppName "my-new-app"
+```
+
+Or manually via `gh`:
 
 ```powershell
 gh repo create my-new-app --template porcupinecactus/homelab-cicd-template --private --clone
 cd my-new-app
 ```
+
+Then open the cloned folder in **Antigravity IDE**—Antigravity automatically discovers `AGENTS.md` and `.agents/skills/togaf-adm/SKILL.md` to guide you through the **TOGAF ADM** phases (`Preliminary` → `Phase A` → ... → `Phase G` build → `Phase H`) as your Lead Enterprise Architect while recording collateral in `docs/togaf/`.
 
 > **Note:** Keep `homelab-cicd-template` **public** on a personal GitHub account so private app repos can call its reusable workflow (`workflow_call`). Never put secrets in this template repo.
 
@@ -71,6 +81,18 @@ During deployment, `deploy/deploy.sh` pulls the exact immutable `image@sha256:..
 ---
 
 ## Testing Locally With Docker Desktop
+
+Run the one-command PM/Executive verification script (checks TOGAF docs, validates Compose, runs containerized unit tests, boots the hardened app, and probes `/healthz`):
+
+```powershell
+# Automated pass/fail check (cleans up automatically)
+.\scripts\test-local.ps1
+
+# Keep container running at http://localhost:8080 for hands-on testing
+.\scripts\test-local.ps1 -KeepRunning
+```
+
+Or run Docker Compose commands directly:
 
 ```powershell
 # Run unit tests inside the Docker test stage

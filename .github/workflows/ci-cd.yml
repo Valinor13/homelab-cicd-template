@@ -47,10 +47,11 @@ jobs:
       test_command: ""                    # Optional runner test command (e.g. "npm test" or "pytest")
       compose_file: "compose.yml"
 
-      # --- Security Gate ---
+      # --- Security & TOGAF Governance Gates ---
       trivy_severity: "HIGH,CRITICAL"
       trivy_ignore_unfixed: true
       trivy_fail_on_findings: true
+      require_togaf_docs: true            # Publishes docs/togaf/STATUS.md into every CI run summary
 
       # --- Environment Promotion (dev -> test -> prod) ---
       # Deploy steps auto-skip safely until DEPLOY_HOST & SSH_PRIVATE_KEY are set per GitHub Environment.
