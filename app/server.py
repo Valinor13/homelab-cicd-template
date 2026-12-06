@@ -1,8 +1,9 @@
 """Native Homelabs starter HTTP service.
 
 Serves a Cherokee-inspired Native Homelabs landing page on `/` with an Osiyo
-welcome banner, dinosaur mascot, and live Security & Evaluation Report Card,
-plus JSON endpoints on `/healthz`, `/api/status`, and `/api/evaluations`.
+welcome banner, lively Porcupine & Cacti mascot characters, and a live
+Security & Evaluation Report Card, plus JSON endpoints on `/healthz`,
+`/api/status`, and `/api/evaluations`.
 """
 
 from html import escape
@@ -161,7 +162,7 @@ body {
 }
 .card {
   width: 100%;
-  max-width: 840px;
+  max-width: 860px;
   background: linear-gradient(165deg, rgba(19, 24, 29, 0.97), rgba(11, 14, 17, 0.99));
   border: 1px solid var(--panel-border);
   border-radius: 20px;
@@ -253,27 +254,55 @@ h1 span { color: var(--ochre); }
   font-size: 15px;
   line-height: 1.5;
 }
-.dino-wrap {
-  width: 152px;
-  height: 152px;
+.mascot-wrap {
+  width: 210px;
+  height: 164px;
   display: flex;
   align-items: center;
   justify-content: center;
   background:
-    radial-gradient(circle at 24% 24%, rgba(245, 158, 11, 0.22), transparent 55%),
-    radial-gradient(circle at 65% 65%, rgba(20, 184, 166, 0.2), rgba(14, 18, 22, 0.4) 75%);
-  border: 1px solid rgba(245, 158, 11, 0.35);
+    radial-gradient(circle at 20% 22%, rgba(245, 158, 11, 0.24), transparent 52%),
+    radial-gradient(circle at 75% 78%, rgba(20, 184, 166, 0.2), rgba(14, 18, 22, 0.55) 75%);
+  border: 1px solid rgba(245, 158, 11, 0.38);
   border-radius: 20px;
   flex-shrink: 0;
+  overflow: hidden;
 }
-.dino-svg {
-  width: 132px;
-  height: 132px;
-  animation: float 3.2s ease-in-out infinite;
+.mascot-svg {
+  width: 196px;
+  height: 152px;
 }
-@keyframes float {
+.porcupine-hero {
+  transform-origin: 96px 120px;
+  animation: hop 3s ease-in-out infinite;
+}
+.cactus-left {
+  transform-origin: 36px 128px;
+  animation: sway 3.6s ease-in-out infinite;
+}
+.cactus-right {
+  transform-origin: 156px 128px;
+  animation: sway-alt 4.1s ease-in-out infinite;
+}
+.star-glow {
+  transform-origin: 32px 26px;
+  animation: twinkle 3.2s ease-in-out infinite;
+}
+@keyframes hop {
   0%, 100% { transform: translateY(0px); }
-  50% { transform: translateY(-6px); }
+  50% { transform: translateY(-4px); }
+}
+@keyframes sway {
+  0%, 100% { transform: rotate(-2deg); }
+  50% { transform: rotate(2.5deg); }
+}
+@keyframes sway-alt {
+  0%, 100% { transform: rotate(2deg); }
+  50% { transform: rotate(-2.5deg); }
+}
+@keyframes twinkle {
+  0%, 100% { opacity: 0.85; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.08); }
 }
 .grid {
   display: grid;
@@ -443,10 +472,10 @@ button.secondary:hover {
 
 APP_JS = """const out = document.getElementById("output");
 const quips = [
-  "Osiyo! Non-root T-Rex verified — zero CVEs detected in this sector.",
-  "STOMP! Immutable @sha256 fossil ready for dev -> test -> prod promotion.",
-  "Wado! Strict CSP & read-only root filesystem engaged. Raptors blocked.",
-  "CHOMP! OWASP ZAP + Semgrep SAST standing guard over Native Homelabs."
+  "Osiyo! Non-root Porcupine quills up — zero CVEs detected in this sector.",
+  "SHARP! Immutable @sha256 container ready for dev -> test -> prod promotion.",
+  "Wado! Strict CSP & read-only rootfs engaged — even the cacti are waving.",
+  "PRICKLY-SECURE! OWASP ZAP + Semgrep SAST standing guard over Native Homelabs."
 ];
 let qIdx = 0;
 
@@ -516,7 +545,7 @@ def render_landing_page() -> str:
 </head>
 <body>
   <main class="card">
-    <svg class="weave-strip" viewBox="0 0 840 14" preserveAspectRatio="none" aria-hidden="true">
+    <svg class="weave-strip" viewBox="0 0 860 14" preserveAspectRatio="none" aria-hidden="true">
       <defs>
         <pattern id="cherokee-weave" width="42" height="14" patternUnits="userSpaceOnUse">
           <rect width="42" height="14" fill="#12171b"/>
@@ -526,7 +555,7 @@ def render_landing_page() -> str:
           <polygon points="26,7 31.5,3.5 37,7 31.5,10.5" fill="#fef3c7"/>
         </pattern>
       </defs>
-      <rect width="840" height="14" fill="url(#cherokee-weave)"/>
+      <rect width="860" height="14" fill="url(#cherokee-weave)"/>
     </svg>
 
     <div class="card-body">
@@ -535,7 +564,7 @@ def render_landing_page() -> str:
           <span class="syllabary" lang="chr">ᎣᏏᏲ</span>
           <span>&bull; Osiyo &mdash; Welcome to Native Homelabs</span>
         </div>
-        <div class="status-chip"><span class="pulse"></span> Template Online &amp; Stomping</div>
+        <div class="status-chip"><span class="pulse"></span> Template Online &amp; Sharp</div>
       </div>
 
       <section class="top">
@@ -545,49 +574,123 @@ def render_landing_page() -> str:
             Your hardened Docker, TOGAF &amp; SAST/DAST CI/CD container template is up, healthy, and reporting live security &amp; evaluation status.
           </p>
         </div>
-        <div class="dino-wrap" aria-label="Native Homelabs Cherokee-Inspired Dinosaur Mascot">
-          <svg class="dino-svg" viewBox="0 0 136 136" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <div class="mascot-wrap" aria-label="Native Homelabs Cherokee Porcupine and Lively Cacti Mascots">
+          <svg class="mascot-svg" viewBox="0 0 196 152" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <!-- Desert Horizon & Terracotta Mesa -->
+            <path d="M0 128 Q50 116 98 124 T196 122 L196 152 L0 152 Z" fill="#2a1b14" opacity="0.8"/>
+            <path d="M12 126 L36 106 L64 106 L80 126 Z" fill="#7c2d12" opacity="0.35"/>
+            <path d="M126 124 L144 104 L172 104 L190 124 Z" fill="#7c2d12" opacity="0.3"/>
+
             <!-- Seven-Pointed Cherokee Star (Seven Clans) -->
-            <polygon points="26,11 28.6,19.6 36.9,16.3 31.8,23.7 39.6,28.1 30.7,28.7 32.1,37.6 26,31 19.9,37.6 21.3,28.7 12.4,28.1 20.2,23.7 15.1,16.3 23.4,19.6" fill="#f59e0b" opacity="0.92"/>
-            <circle cx="26" cy="25" r="3" fill="#fef3c7"/>
+            <g class="star-glow">
+              <polygon points="32,10 34.8,19.2 43.8,15.6 38.2,23.6 46.6,28.4 37.1,29.1 38.6,38.6 32,31.5 25.4,38.6 26.9,29.1 17.4,28.4 25.8,23.6 20.2,15.6 29.2,19.2" fill="#f59e0b"/>
+              <circle cx="32" cy="25" r="3.2" fill="#fef3c7"/>
+            </g>
 
-            <!-- Terracotta & Ochre Dorsal Plates -->
-            <polygon points="48,38 56,28 60,40" fill="#dc2626"/>
-            <polygon points="39,52 45,42 51,52" fill="#f59e0b"/>
-            <polygon points="32,68 36,58 44,66" fill="#dc2626"/>
-            <polygon points="26,82 29,73 38,79" fill="#f59e0b"/>
+            <!-- Lively Left Saguaro Cactus Character (Waving!) -->
+            <g class="cactus-left">
+              <!-- Main trunk -->
+              <rect x="28" y="64" width="16" height="62" rx="8" fill="#10b981" stroke="#064e3b" stroke-width="2.2"/>
+              <!-- Left raised arm -->
+              <path d="M28 92 L18 92 Q13 92 13 86 L13 76" stroke="#10b981" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M28 92 L18 92 Q13 92 13 86 L13 76" stroke="#064e3b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.4"/>
+              <!-- Right raised arm -->
+              <path d="M44 86 L53 86 Q57 86 57 81 L57 73" stroke="#10b981" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
+              <!-- Tiny desert flower bloom -->
+              <circle cx="36" cy="61" r="4" fill="#f59e0b"/>
+              <circle cx="36" cy="61" r="1.8" fill="#dc2626"/>
+              <!-- Cactus happy face -->
+              <circle cx="33" cy="80" r="1.8" fill="#0a0c0e"/>
+              <circle cx="39.5" cy="80" r="1.8" fill="#0a0c0e"/>
+              <circle cx="33.5" cy="79.4" r="0.6" fill="#ffffff"/>
+              <circle cx="40" cy="79.4" r="0.6" fill="#ffffff"/>
+              <path d="M33.5 85 Q36.2 88.2 39 85" stroke="#0a0c0e" stroke-width="1.6" stroke-linecap="round"/>
+              <!-- Cute blush -->
+              <circle cx="30.5" cy="83.5" r="1.6" fill="#f59e0b" opacity="0.55"/>
+              <circle cx="42" cy="83.5" r="1.6" fill="#f59e0b" opacity="0.55"/>
+            </g>
 
-            <!-- Dinosaur Silhouette -->
-            <path d="M20 96 C28 92, 34 82, 40 72 C44 58, 50 42, 64 36 L92 36 C102 36, 110 43, 110 52 C110 60, 103 65, 94 65 L82 65 L82 71 L92 71 C95 71, 97 73, 97 76 C97 79, 95 81, 92 81 L78 81 L78 100 C78 106, 74 110, 68 110 L62 110 L62 96 L50 96 L50 110 L42 110 L42 96 C32 100, 23 101, 20 96 Z" fill="#10b981" stroke="#0b2e26" stroke-width="3" stroke-linejoin="round"/>
+            <!-- Lively Right Cactus Buddy -->
+            <g class="cactus-right">
+              <rect x="150" y="74" width="15" height="52" rx="7.5" fill="#14b8a6" stroke="#134e4a" stroke-width="2.2"/>
+              <path d="M165 98 L174 98 Q179 98 179 92 L179 82" stroke="#14b8a6" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M150 94 L142 94 Q138 94 138 89 L138 83" stroke="#14b8a6" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+              <!-- Crimson flower bloom -->
+              <circle cx="157.5" cy="71" r="4" fill="#dc2626"/>
+              <circle cx="157.5" cy="71" r="1.7" fill="#fef3c7"/>
+              <!-- Happy face -->
+              <circle cx="154.5" cy="88" r="1.7" fill="#0a0c0e"/>
+              <circle cx="160.8" cy="88" r="1.7" fill="#0a0c0e"/>
+              <circle cx="155" cy="87.4" r="0.55" fill="#ffffff"/>
+              <circle cx="161.3" cy="87.4" r="0.55" fill="#ffffff"/>
+              <path d="M155 92.8 Q157.6 95.8 160.3 92.8" stroke="#0a0c0e" stroke-width="1.5" stroke-linecap="round"/>
+            </g>
 
-            <!-- Turquoise Belly Highlight -->
-            <path d="M60 66 C56 76, 56 88, 60 94 L72 94 L72 66 Z" fill="#5eead4" opacity="0.55"/>
+            <!-- Lively Cherokee-Themed Porcupine Hero Mascot -->
+            <g class="porcupine-hero">
+              <!-- Radiating Quill Fan (Natural Cream, Ochre, Crimson & Turquoise Tips) -->
+              <path d="M62 84 L46 66 L69 75 Z" fill="#fef3c7" stroke="#451a03" stroke-width="1.4"/>
+              <path d="M66 76 L54 52 L76 68 Z" fill="#f59e0b" stroke="#451a03" stroke-width="1.4"/>
+              <path d="M74 69 L68 43 L85 64 Z" fill="#dc2626" stroke="#451a03" stroke-width="1.4"/>
+              <path d="M84 65 L86 38 L96 63 Z" fill="#fef3c7" stroke="#451a03" stroke-width="1.4"/>
+              <path d="M94 64 L104 40 L107 65 Z" fill="#14b8a6" stroke="#451a03" stroke-width="1.4"/>
+              <path d="M104 67 L122 47 L116 72 Z" fill="#f59e0b" stroke="#451a03" stroke-width="1.4"/>
+              <path d="M111 74 L134 60 L121 82 Z" fill="#dc2626" stroke="#451a03" stroke-width="1.4"/>
+              <path d="M58 95 L42 84 L64 89 Z" fill="#14b8a6" stroke="#451a03" stroke-width="1.4"/>
+              <path d="M116 84 L138 77 L122 93 Z" fill="#fef3c7" stroke="#451a03" stroke-width="1.4"/>
 
-            <!-- Cherokee Geometric Woven Sash / Medallion -->
-            <path d="M51 54 L76 74 L70 81 L46 61 Z" fill="#dc2626" stroke="#fef3c7" stroke-width="1.2"/>
-            <polygon points="56,62 60,59 64,63 60,66" fill="#f59e0b"/>
-            <polygon points="63,68 67,65 71,69 67,72" fill="#14b8a6"/>
+              <!-- Round Cozy Porcupine Body -->
+              <ellipse cx="92" cy="96" rx="34" ry="27" fill="#78350f" stroke="#291206" stroke-width="2.6"/>
+              <!-- Soft Belly Patch -->
+              <ellipse cx="98" cy="103" rx="22" ry="17" fill="#b45309" opacity="0.7"/>
 
-            <!-- Turquoise & Ochre Bead Headband -->
-            <path d="M64 38 L94 38 L96 42 L62 42 Z" fill="#dc2626"/>
-            <rect x="68" y="38.5" width="4" height="3" fill="#f59e0b"/>
-            <rect x="76" y="38.5" width="4" height="3" fill="#14b8a6"/>
-            <rect x="84" y="38.5" width="4" height="3" fill="#fef3c7"/>
+              <!-- Cute Ears -->
+              <circle cx="80" cy="76" r="6" fill="#78350f" stroke="#291206" stroke-width="2"/>
+              <circle cx="80" cy="76" r="2.8" fill="#fde68a"/>
+              <circle cx="109" cy="75" r="6" fill="#78350f" stroke="#291206" stroke-width="2"/>
+              <circle cx="109" cy="75" r="2.8" fill="#fde68a"/>
 
-            <!-- Eye & Smile -->
-            <circle cx="88" cy="48" r="4.3" fill="#0a0c0e"/>
-            <circle cx="89.4" cy="46.6" r="1.4" fill="#ffffff"/>
-            <path d="M92 57 L107 57" stroke="#0a0c0e" stroke-width="2.4" stroke-linecap="round"/>
-            <polygon points="96,57 99,62 102,57" fill="#ffffff"/>
+              <!-- Expressive Tan Face -->
+              <ellipse cx="98" cy="92" rx="22" ry="17" fill="#fde68a" stroke="#451a03" stroke-width="2"/>
 
-            <!-- Mini Docker Container in Claw -->
-            <rect x="90" y="74" width="24" height="16" rx="3" fill="#0ea5e9" stroke="#fef3c7" stroke-width="2"/>
-            <line x1="96" y1="77" x2="96" y2="87" stroke="#fef3c7" stroke-width="1.5"/>
-            <line x1="102" y1="77" x2="102" y2="87" stroke="#fef3c7" stroke-width="1.5"/>
-            <line x1="108" y1="77" x2="108" y2="87" stroke="#fef3c7" stroke-width="1.5"/>
+              <!-- Cherokee Woven Geometric Headband -->
+              <path d="M77 82 Q98 76 119 82 L117 87 Q98 81 79 87 Z" fill="#dc2626" stroke="#291206" stroke-width="1.2"/>
+              <polygon points="88,82 91,79.5 94,82 91,84.5" fill="#f59e0b"/>
+              <polygon points="98,81 101,78.5 104,81 101,83.5" fill="#14b8a6"/>
+              <polygon points="108,82 111,79.5 114,82 111,84.5" fill="#fef3c7"/>
+
+              <!-- Lively Sparkling Eyes -->
+              <circle cx="90" cy="92" r="3.4" fill="#0a0c0e"/>
+              <circle cx="91.2" cy="90.8" r="1.2" fill="#ffffff"/>
+              <circle cx="107" cy="92" r="3.4" fill="#0a0c0e"/>
+              <circle cx="108.2" cy="90.8" r="1.2" fill="#ffffff"/>
+
+              <!-- Rosy Cheeks, Button Nose & Happy Grin -->
+              <ellipse cx="83" cy="97" rx="3.4" ry="2" fill="#dc2626" opacity="0.35"/>
+              <ellipse cx="114" cy="97" rx="3.4" ry="2" fill="#dc2626" opacity="0.35"/>
+              <ellipse cx="99" cy="96.5" rx="4.2" ry="3" fill="#291206"/>
+              <ellipse cx="98" cy="95.6" rx="1.3" ry="0.8" fill="#ffffff" opacity="0.7"/>
+              <path d="M93.5 101.5 Q99 106 104.5 101.5" stroke="#291206" stroke-width="2" stroke-linecap="round"/>
+
+              <!-- Cherokee Beaded Collar / Medallion -->
+              <path d="M78 109 Q98 117 118 109 L115 114 Q98 122 81 114 Z" fill="#dc2626"/>
+              <polygon points="94,115 98,111.5 102,115 98,118.5" fill="#14b8a6" stroke="#fef3c7" stroke-width="0.9"/>
+
+              <!-- Little Paws Holding Mini Docker Container -->
+              <rect x="108" y="103" width="26" height="17" rx="3.5" fill="#0ea5e9" stroke="#fef3c7" stroke-width="2"/>
+              <line x1="114.5" y1="106" x2="114.5" y2="117" stroke="#fef3c7" stroke-width="1.6"/>
+              <line x1="121" y1="106" x2="121" y2="117" stroke="#fef3c7" stroke-width="1.6"/>
+              <line x1="127.5" y1="106" x2="127.5" y2="117" stroke="#fef3c7" stroke-width="1.6"/>
+              <circle cx="109" cy="112" r="4.2" fill="#92400e" stroke="#291206" stroke-width="1.6"/>
+              <circle cx="133" cy="112" r="4.2" fill="#92400e" stroke="#291206" stroke-width="1.6"/>
+
+              <!-- Feet -->
+              <ellipse cx="78" cy="123" rx="7" ry="4" fill="#451a03"/>
+              <ellipse cx="102" cy="123" rx="7" ry="4" fill="#451a03"/>
+            </g>
 
             <!-- Ground Shadow -->
-            <ellipse cx="62" cy="117" rx="38" ry="5" fill="#000000" opacity="0.38"/>
+            <ellipse cx="96" cy="133" rx="48" ry="5" fill="#000000" opacity="0.4"/>
           </svg>
         </div>
       </section>
@@ -623,7 +726,7 @@ def render_landing_page() -> str:
 
       <section class="actions">
         <button type="button" id="pingBtn">Live Header &amp; /healthz Probe</button>
-        <button type="button" class="secondary" id="roarBtn">Dino Status Check</button>
+        <button type="button" class="secondary" id="roarBtn">Porcupine Status Check</button>
         <a class="btn" href="/api/evaluations">JSON /api/evaluations</a>
         <a class="btn" href="/healthz">JSON /healthz</a>
       </section>

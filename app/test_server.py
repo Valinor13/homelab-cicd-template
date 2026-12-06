@@ -30,12 +30,14 @@ class TestServer(unittest.TestCase):
         self.assertIn("trivy_scan", check_ids)
         self.assertIn("dast_zap", check_ids)
 
-    def test_landing_page_renders_native_homelabs_and_osiyo_banner(self) -> None:
+    def test_landing_page_renders_native_homelabs_porcupine_and_cacti(self) -> None:
         html = render_landing_page()
         self.assertIn("Native", html)
         self.assertIn("Homelabs", html)
         self.assertIn("Osiyo", html)
         self.assertIn("ᎣᏏᏲ", html)
+        self.assertIn("Porcupine", html)
+        self.assertIn("cactus-left", html)
         self.assertIn("Security Testing &amp; Evaluation Report Card", html)
         self.assertIn("<svg", html)
         self.assertIn('href="/styles.css"', html)
