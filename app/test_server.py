@@ -1,6 +1,11 @@
 import unittest
 
-from app.server import SECURITY_HEADERS, build_health_payload, render_landing_page
+from app.server import (
+    SECURITY_HEADERS,
+    build_evaluations_payload,
+    build_health_payload,
+    render_landing_page,
+)
 
 
 class TestServer(unittest.TestCase):
@@ -13,11 +18,21 @@ class TestServer(unittest.TestCase):
         self.assertIn("version", payload)
         self.assertIn("seed_data_enabled", payload)
 
-    def test_landing_page_renders_vann_home_labs_brand(self) -> None:
+    def test_evaluations_payload_includes_all_gates(self) -> None:
+        payload = build_evaluations_payload()
+        check_ids = {item["id"] for item in payload["checks"]}
+        self.assertIn("runtime_hardening", check_ids)
+        self.assertIn("unit_and_compose", check_ids)
+        self.assertIn("togaf_governance", check_ids)
+        self.assertIn("sast_semgrep", check_ids)
+        self.assertIn("trivy_scan", check_ids)
+        self.assertIn("dast_zap", check_ids)
+
+    def test_landing_page_renders_vann_home_labs_and_report_card(self) -> None:
         html = render_landing_page()
         self.assertIn("Vann", html)
         self.assertIn("Home Labs", html)
-        self.assertIn("Template Online", html)
+        self.assertIn("Security Testing &amp; Evaluation Report Card", html)
         self.assertIn("<svg", html)
         self.assertIn('href="/styles.css"', html)
         self.assertIn('src="/app.js"', html)

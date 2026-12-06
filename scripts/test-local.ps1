@@ -39,7 +39,19 @@ try {
     Write-Host "  OK: Containerized unit tests passed." -ForegroundColor Green
 
     Write-Host "`n=== 4/4: Starting hardened container and probing $HealthPath ===" -ForegroundColor Cyan
+    $shortSha = "local-dev"
+    try {
+        $gitSha = (git rev-parse --short HEAD 2>$null)
+        if ($gitSha) { $shortSha = $gitSha.Trim() }
+    } catch {}
+
     $env:APP_PORT = "$Port"
+    $env:SEC_BUILD_SHA = $shortSha
+    $env:SEC_EVAL_TIMESTAMP = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd HH:mm UTC")
+    $env:SEC_TOGAF_STATE = "pass"
+    $env:SEC_TOGAF_STATUS = "STATUS.md & requirements.md verified locally"
+    $env:SEC_TESTS_STATE = "pass"
+    $env:SEC_TESTS_STATUS = "Compose valid + Docker --target test passed"
     docker compose -f compose.yml -f compose.dev.yml up -d --build --wait
     if ($LASTEXITCODE -ne 0) { throw "Container failed to start or become healthy." }
 

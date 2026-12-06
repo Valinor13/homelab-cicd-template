@@ -1,5 +1,6 @@
-# Local development override — build directly from source on your PC
-# and enable realistic local seed data/fixtures (never enabled in compose.yml / prod):
+# Local development override — build directly from source on your PC,
+# enable realistic local seed data/fixtures (never enabled in compose.yml / prod),
+# and pass live local evaluation status from scripts/test-local.ps1:
 #   docker compose -f compose.yml -f compose.dev.yml up --build
 
 services:
@@ -11,3 +12,9 @@ services:
     environment:
       APP_ENV: local-dev
       SEED_DATA: "true"
+      SEC_BUILD_SHA: ${SEC_BUILD_SHA:-local-dev}
+      SEC_EVAL_TIMESTAMP: ${SEC_EVAL_TIMESTAMP:-local-runtime}
+      SEC_TESTS_STATE: ${SEC_TESTS_STATE:-info}
+      SEC_TESTS_STATUS: ${SEC_TESTS_STATUS:-Verified on build (--target test)}
+      SEC_TOGAF_STATE: ${SEC_TOGAF_STATE:-info}
+      SEC_TOGAF_STATUS: ${SEC_TOGAF_STATUS:-STATUS.md & requirements.md present}
