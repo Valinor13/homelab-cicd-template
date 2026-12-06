@@ -2,21 +2,18 @@
 
 > **App Name:** `<Replace with App Name>`
 > **Executive Sponsor / PM:** Nathan Vann
-> **Current Active Phase:** Preliminary
+> **Current Active Gate:** Preliminary
 > **Target Release:** `v0.1.0`
 
 ## Phase Gate Status
 
-| Phase | Document | Status | Sign-Off Date | Key Decisions / Notes |
+| Gate / Phase | Document | Status | Sign-Off Date | Key Decisions / Notes |
 | :--- | :--- | :---: | :---: | :--- |
-| **Preliminary** | [00-preliminary.md](./00-preliminary.md) | `Not Started` | — | Principles, repo & CI/CD config |
-| **Phase A: Architecture Vision** | [01-phase-a-vision.md](./01-phase-a-vision.md) | `Not Started` | — | Goals, scope, stakeholders |
-| **Phase B: Business Architecture** | [02-phase-b-business.md](./02-phase-b-business.md) | `Not Started` | — | User journeys & capabilities |
-| **Phase C: Info Systems** | [03-phase-c-info-systems.md](./03-phase-c-info-systems.md) | `Not Started` | — | Data model, APIs & integrations |
-| **Phase D: Technology** | [04-phase-d-technology.md](./04-phase-d-technology.md) | `Not Started` | — | Stack, Docker, network & security |
-| **Phases E & F: Roadmap** | [05-phase-ef-roadmap.md](./05-phase-ef-roadmap.md) | `Not Started` | — | MVP work packages & test plan |
-| **Phase G: Implementation** | [06-phase-g-implementation.md](./06-phase-g-implementation.md) | `Not Started` | — | Build, local test & CI/CD sign-off |
-| **Phase H: Change Mgmt** | [07-phase-h-change-mgmt.md](./07-phase-h-change-mgmt.md) | `Not Started` | — | Ops feedback & next iteration |
+| **Preliminary** | [00-preliminary.md](./00-preliminary.md) | `Not Started` | — | Principles, repo, registry & CI/CD baseline |
+| **Phases A–D: Architecture Design Brief** | [01-architecture-brief.md](./01-architecture-brief.md) | `Not Started` | — | Vision, journeys, data/APIs, stack & security |
+| **Phases E & F: Roadmap & Test Plan** | [02-roadmap-and-test-plan.md](./02-roadmap-and-test-plan.md) | `Not Started` | — | MVP work packages, seed fixtures & acceptance plan |
+| **Phase G: Implementation & Evaluation** | [03-implementation-governance.md](./03-implementation-governance.md) | `Not Started` | — | Build, seed data, PM self-test & CI/CD digests |
+| **Phase H: Change Management** | [04-change-management.md](./04-change-management.md) | `Not Started` | — | Ops feedback, change requests & next cycle |
 
 *Status values: `Not Started` | `In Progress` | `In Review` | `Approved` | `N/A`*
 

@@ -146,30 +146,26 @@ sequenceDiagram
 
 ---
 
-## 4. TOGAF ADM Operating Model (Executive / PM <-> Architect <-> Engineering)
+## 4. Streamlined TOGAF ADM Operating Model (Executive / PM <-> Architect <-> Engineering)
 
-Every app created from this template follows an interactive **TOGAF ADM** lifecycle where you act as **Product Manager / Executive Sponsor** and Antigravity operates as your **Lead Enterprise Architect** (and coordinates implementation), leaving traceable documentation in `docs/togaf/` at every phase gate.
+Every app created from this template follows a streamlined 5-gate **TOGAF ADM** lifecycle powered by 4 reusable Antigravity skills (`new-homelab-app`, `togaf-adm`, `security-and-secrets`, and `evaluate-and-release`). You act as **Product Manager / Executive Sponsor** and Antigravity operates as your **Lead Enterprise Architect & Delivery Lead**, leaving traceable collateral in `docs/togaf/` at every gate.
 
 ```mermaid
 flowchart TD
     RM(("Requirements Management\ndocs/togaf/requirements.md\nUpdated Continuously"))
+    SEC(("Security & Secrets Skill\nContinuous Hardening,\nKeys & Trivy Triage"))
 
-    P0["Preliminary Phase\n00-preliminary.md\nPrinciples & Repo Setup"] --> PA
-    PA["Phase A: Architecture Vision\n01-phase-a-vision.md\nGoals, Scope, Stakeholders"] --> PB
-    PB["Phase B: Business Architecture\n02-phase-b-business.md\nUser Journeys & Capabilities"] --> PC
-    PC["Phase C: Info Systems Architecture\n03-phase-c-info-systems.md\nData Model, APIs, Integrations"] --> PD
-    PD["Phase D: Technology Architecture\n04-phase-d-technology.md\nStack, Docker, Security, Network"] --> PEF
-    PEF["Phases E & F: Roadmap & Plan\n05-phase-ef-roadmap.md\nMVP Scope, Work Packages, Test Plan"] --> PG
-    PG["Phase G: Implementation Governance\n06-phase-g-implementation.md\nBuild, Local Test, ADRs, CI/CD"] --> PH
-    PH["Phase H: Change Management\n07-phase-h-change-mgmt.md\nOps Feedback & Next Iteration"] -.->|"Next Cycle"| PA
+    P0["Gate 1: Preliminary\n00-preliminary.md\nPrinciples & Repo Bootstrap\n(new-homelab-app)"] --> PAD
+    PAD["Gate 2: Phases A-D Combined\n01-architecture-brief.md\nVision, Journeys, Data/APIs, Tech"] --> PEF
+    PEF["Gate 3: Phases E & F\n02-roadmap-and-test-plan.md\nWork Packages, Seed Data & Test Plan"] --> PG
+    PG["Gate 4: Phase G\n03-implementation-governance.md\nBuild, Seed Fixtures & PM Local Test\n(evaluate-and-release)"] --> PH
+    PH["Gate 5: Phase H\n04-change-management.md\nOps Feedback & Next Cycle"] -.->|"Next Cycle"| PAD
 
-    RM -.-> PA
-    RM -.-> PB
-    RM -.-> PC
-    RM -.-> PD
+    RM -.-> PAD
     RM -.-> PEF
     RM -.-> PG
-    RM -.-> PH
+    SEC -.-> PAD
+    SEC -.-> PG
 
     PG -->|"Push / Tag"| Pipe["CI/CD Pipeline\ndev -> test -> prod"]
 ```

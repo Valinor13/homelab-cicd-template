@@ -42,7 +42,14 @@ gh repo create my-new-app --template porcupinecactus/homelab-cicd-template --pri
 cd my-new-app
 ```
 
-Then open the cloned folder in **Antigravity IDE**—Antigravity automatically discovers `AGENTS.md` and `.agents/skills/togaf-adm/SKILL.md` to guide you through the **TOGAF ADM** phases (`Preliminary` → `Phase A` → ... → `Phase G` build → `Phase H`) as your Lead Enterprise Architect while recording collateral in `docs/togaf/`.
+Then open the cloned folder in **Antigravity IDE**—Antigravity automatically discovers `AGENTS.md` and the 4 reusable skills in `.agents/skills/`:
+
+| Skill | What You Ask Antigravity | What It Handles For You |
+| :--- | :--- | :--- |
+| **`new-homelab-app`** | *"Start a new homelab app called X"* | Creates GitHub repo from template, sets up `dev`/`test`/`prod` (`prod` Required Reviewer on by default), clones locally, kicks off TOGAF |
+| **`togaf-adm`** | *"Let's design this app / advance to the next gate"* | Leads with recommendations + clarifying questions across Preliminary → Combined Phases A–D → Phases E–F (+ seed data plan) → Phase G → Phase H |
+| **`security-and-secrets`** | *"Audit security / onboard a deploy host / triage Trivy"* | Hardening audit, secret hygiene, dedicated ED25519 deploy keys via `gh secret set`, registry creds, and governed CVE waivers |
+| **`evaluate-and-release`** | *"Let me test this locally / promote to dev, test, or prod"* | Boots locally with seed data (`test-local.ps1 -KeepRunning`) + PM test checklist, then drives Git/GitHub promotion & tracks `@sha256` digests |
 
 > **Note:** Keep `homelab-cicd-template` **public** on a personal GitHub account so private app repos can call its reusable workflow (`workflow_call`). Never put secrets in this template repo.
 

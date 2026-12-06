@@ -11,6 +11,7 @@ import os
 APP_NAME = os.environ.get("APP_NAME", "homelab-sample-app")
 APP_ENV = os.environ.get("APP_ENV", "dev")
 APP_VERSION = os.environ.get("APP_VERSION", "0.1.0-dev")
+SEED_DATA = os.environ.get("SEED_DATA", "false").lower() == "true"
 PORT = int(os.environ.get("PORT", "8080"))
 
 
@@ -43,6 +44,7 @@ class Handler(BaseHTTPRequestHandler):
                     "message": f"Hello from {APP_NAME}",
                     "environment": APP_ENV,
                     "version": APP_VERSION,
+                    "seed_data_enabled": SEED_DATA,
                 },
             )
             return

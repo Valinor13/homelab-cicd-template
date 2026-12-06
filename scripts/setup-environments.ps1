@@ -9,7 +9,7 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$Repo,
 
-    [switch]$RequireProdApproval
+    [bool]$RequireProdApproval = $true
 )
 
 $ErrorActionPreference = "Stop"

@@ -19,7 +19,7 @@ param(
 
     [string]$TemplateRepo = "porcupinecactus/homelab-cicd-template",
     [string]$WorkspaceParent = "C:\Users\natha\.gemini\antigravity\scratch",
-    [switch]$RequireProdApproval
+    [bool]$RequireProdApproval = $true
 )
 
 $ErrorActionPreference = "Stop"
@@ -44,12 +44,7 @@ if ($LASTEXITCODE -ne 0) { throw "Failed to clone $fullRepo" }
 Write-Host "`n=== 3/4: Bootstrapping dev, test, and prod GitHub Environments ===" -ForegroundColor Cyan
 $envScript = Join-Path $targetDir "scripts\setup-environments.ps1"
 if (Test-Path $envScript) {
-    if ($RequireProdApproval) {
-        & $envScript -Repo $fullRepo -RequireProdApproval
-    }
-    else {
-        & $envScript -Repo $fullRepo
-    }
+    & $envScript -Repo $fullRepo -RequireProdApproval:$RequireProdApproval
 }
 
 Write-Host "`n=== 4/4: Stamping app name into TOGAF collateral and .env.example ===" -ForegroundColor Cyan

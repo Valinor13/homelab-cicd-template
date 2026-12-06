@@ -1,4 +1,5 @@
-# Local development override — build directly from source on your PC:
+# Local development override — build directly from source on your PC
+# and enable realistic local seed data/fixtures (never enabled in compose.yml / prod):
 #   docker compose -f compose.yml -f compose.dev.yml up --build
 
 services:
@@ -9,3 +10,4 @@ services:
       target: runtime
     environment:
       APP_ENV: local-dev
+      SEED_DATA: "true"
