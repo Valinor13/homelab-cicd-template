@@ -31,7 +31,7 @@ Cover all four architecture domains in **one crisp executive review**:
 - **Phase A (Vision):** Problem statement, success metrics, MVP in-scope vs. deferred non-goals, context diagram.
 - **Phase B (Business):** Primary user journeys, access model (LAN / Tailscale / reverse proxy), backup/availability expectations.
 - **Phase C (Info Systems):** Data entities, storage choice (stateless / SQLite / Postgres / Redis), API endpoints, homelab integrations.
-- **Phase D (Technology & Security):** Stack, minimal container base image, container topology, security posture (coordinating with `security-and-secrets`).
+- **Phase D (Technology, Branding & Security):** Stack, minimal container base image, container topology, **Native Homelabs branding strategy** (`docs/brand-guidelines.md` — full theme for custom apps, or Tier 1/2/3 upgrade-safe branding for cloned/third-party apps), and security posture (coordinating with `security-and-secrets`).
 - Record any major technology/data trade-offs as ADRs under `docs/togaf/adr/`, update `docs/togaf/requirements.md` and `STATUS.md`, and request executive sign-off.
 
 ### Gate 3: Phases E & F — Roadmap, Seed Data & Verification Plan (`docs/togaf/02-roadmap-and-test-plan.md`)

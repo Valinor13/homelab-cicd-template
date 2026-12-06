@@ -37,10 +37,13 @@ flowchart LR
 
 ---
 
-## 4. Technology, Containers & Security (Phase D)
-- **Stack & Base Image:** (Language, framework, minimal base image)
+## 4. Technology, Containers, Branding & Security (Phase D)
+- **Stack & Base Image:** (Language, framework, minimal base image — or upstream third-party image)
 - **Container Topology & Ports:** (Single container vs. app + DB sidecar; exposed ports; volumes)
 - **Target Architectures:** `linux/amd64,linux/arm64`
+- **Native Homelabs Branding Plan (see `docs/brand-guidelines.md`):**
+  - **App Origin:** `Custom Build` | `Cloned / Third-Party Homelab App`
+  - **Branding Tier:** `Full Native Theme` | `Tier 1 (Mounted Logo/CSS)` | `Tier 2 (SSO/Proxy/Dashboard Portal)` | `Tier 3 (Wrapper/Fork via ADR)`
 - **Security & Network Exposure Posture (managed via `security-and-secrets` skill):**
   - Non-root user, `read_only: true` (where compatible), `cap_drop: [ALL]`, `no-new-privileges:true`
   - Strict HTTP security headers (zero-`unsafe-inline` CSP, `X-Frame-Options: DENY`, `nosniff`, hidden server banner)
