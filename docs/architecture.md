@@ -60,27 +60,27 @@ The pipeline enforces a **Build Once, Scan Before Push, Promote Immutable Digest
 flowchart LR
     Trigger["Git Event\nPR / develop / main / v*.*.* / Manual"] --> S1
 
-    subgraph S1["Stage 1: Quality, Governance & Tests"]
+    subgraph S1["Stage 1: Quality, SAST, Governance & Tests"]
         direction TB
         G1["TOGAF ADM Status Check\ndocs/togaf/STATUS.md -> Summary"]
-        G2["Trivy FS Scan\nSecrets + IaC/Dockerfile Misconfig"]
-        G3["Hadolint\nDockerfile Best Practices"]
-        G4["Compose Validation\ndocker compose config -q"]
-        G5["Unit Tests\nDockerfile --target test + test_command"]
-        G1 --> G2 --> G3 --> G4 --> G5
+        G2["Trivy FS + Semgrep SAST\nSecrets, Misconfig & OWASP Top 10 Code Scan"]
+        G3["Hadolint + Compose Validation"]
+        G4["Unit Tests\nDocker --target test + test_command"]
+        G1 --> G2 --> G3 --> G4
     end
 
     S1 --> S2
 
-    subgraph S2["Stage 2: Build Once & Security Gate"]
+    subgraph S2["Stage 2: Build Once, Trivy & DAST Gate"]
         direction TB
-        B1["Build Local linux/amd64\nwith Buildx + GHA Cache"]
-        B2["Trivy Image Scan\nSARIF -> GitHub Security Tab\nGate: Fail on HIGH/CRITICAL"]
+        B1["Build Local linux/amd64\nBuildx + GHA Cache"]
+        B2["Trivy Image Scan + SARIF\nGate: Fail on HIGH/CRITICAL"]
+        B2B["OWASP ZAP Baseline DAST\nLive Container Scan + Report Artifact\nGate: Fail on High/Medium"]
         B3["Multi-Arch Build & Push\nlinux/amd64 + linux/arm64\nOCI SBOM + SLSA Provenance"]
         B4["Sigstore Attestation\nactions/attest-build-provenance"]
-        B1 --> B2
-        B2 -->|"PR Only: Stop (Dry Run)"| PRDone["PR Check Passed"]
-        B2 -->|"Branch / Tag: Gate Passed"| B3 --> B4
+        B1 --> B2 --> B2B
+        B2B -->|"PR Only: Stop (Dry Run)"| PRDone["PR Check Passed"]
+        B2B -->|"Branch or Release Tag"| B3 --> B4
     end
 
     S2 -->|"develop / main / v*"| S3
@@ -93,9 +93,9 @@ flowchart LR
 
     S3 -->|"main / v*"| S4
 
-    subgraph S4["Stage 4: Promote TEST"]
+    subgraph S4["Stage 4: Promote TEST (+ Optional Active Pen Test)"]
         T1["SSH + deploy.sh\nSame @sha256 Digest\ndocker compose up --wait"]
-        T2["Healthcheck / Smoke Test\nAuto-Rollback on Failure"]
+        T2["On-Demand OWASP ZAP Full Scan\nrun_full_pentest=true (Test Only)"]
         T1 --> T2
     end
 

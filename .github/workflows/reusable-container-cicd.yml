@@ -103,6 +103,31 @@ on:
         type: string
         required: false
         default: "docs/togaf/STATUS.md"
+      enable_sast:
+        description: "Run Semgrep SAST (OWASP Top 10 + security-audit) against application source code"
+        type: boolean
+        required: false
+        default: true
+      enable_dast:
+        description: "Run OWASP ZAP Baseline DAST against the built container before push (fails on High/Medium)"
+        type: boolean
+        required: false
+        default: true
+      dast_port:
+        description: "Container HTTP port exposed for ephemeral OWASP ZAP DAST scanning"
+        type: string
+        required: false
+        default: "8080"
+      dast_rules_file:
+        description: "Optional OWASP ZAP rules.tsv file for documented rule overrides"
+        type: string
+        required: false
+        default: ".zap/rules.tsv"
+      run_full_pentest:
+        description: "Run on-demand OWASP ZAP Full Active Pen Test against the test environment (never prod)"
+        type: boolean
+        required: false
+        default: false
     secrets:
       REGISTRY_USERNAME:
         description: "Registry username (optional when using ghcr.io with default GITHUB_TOKEN)"
@@ -177,6 +202,43 @@ jobs:
           exit-code: ${{ inputs.trivy_fail_on_findings && '1' || '0' }}
           ignore-unfixed: ${{ inputs.trivy_ignore_unfixed }}
           format: "table"
+
+      - name: Run SAST source code security scan (Semgrep)
+        if: inputs.enable_sast
+        id: semgrep
+        shell: bash
+        run: |
+          set +e
+          docker run --rm \
+            -v "${PWD}:/src" \
+            semgrep/semgrep:latest \
+            semgrep scan \
+              --config p/owasp-top-ten \
+              --config p/security-audit \
+              --severity ERROR \
+              --severity WARNING \
+              --metrics=off \
+              --error \
+              --sarif-output=/src/semgrep.sarif \
+              /src
+          EXIT_CODE=$?
+          echo "exit_code=${EXIT_CODE}" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Upload Semgrep SAST SARIF to GitHub Security tab
+        if: inputs.enable_sast && hashFiles('semgrep.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        continue-on-error: true
+        with:
+          sarif_file: "semgrep.sarif"
+          category: "semgrep-sast"
+
+      - name: Enforce Semgrep SAST gate (High/Medium)
+        if: inputs.enable_sast && steps.semgrep.outputs.exit_code != '0'
+        shell: bash
+        run: |
+          echo "::error::Semgrep SAST found High or Medium source code vulnerabilities. Review the logs or GitHub Security tab."
+          exit 1
 
       - name: Lint Dockerfile with Hadolint
         uses: hadolint/hadolint-action@v3.1.0
@@ -355,6 +417,106 @@ jobs:
           severity: ${{ inputs.trivy_severity }}
           ignore-unfixed: ${{ inputs.trivy_ignore_unfixed }}
           exit-code: ${{ inputs.trivy_fail_on_findings && '1' || '0' }}
+
+      - name: Run automated DAST pen test against live container (OWASP ZAP Baseline)
+        if: inputs.enable_dast
+        id: zap_baseline
+        shell: bash
+        env:
+          DAST_PORT: ${{ inputs.dast_port }}
+          HEALTHCHECK_PATH: ${{ inputs.healthcheck_path }}
+          ZAP_RULES_FILE: ${{ inputs.dast_rules_file }}
+        run: |
+          set -euo pipefail
+          mkdir -p zap-reports
+          chmod 777 zap-reports
+
+          cleanup() {
+            docker rm -f dast-target >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          docker run -d --name dast-target \
+            --read-only --tmpfs /tmp \
+            --cap-drop ALL \
+            --security-opt no-new-privileges:true \
+            -e APP_ENV=ci-dast \
+            -p "127.0.0.1:${DAST_PORT}:${DAST_PORT}" \
+            local-scan:ci
+
+          echo "Waiting for container health at http://127.0.0.1:${DAST_PORT}${HEALTHCHECK_PATH}..."
+          for i in $(seq 1 30); do
+            if curl -fsS "http://127.0.0.1:${DAST_PORT}${HEALTHCHECK_PATH}" >/dev/null 2>&1; then
+              echo "Container is ready for DAST scan."
+              break
+            fi
+            if [ "$i" -eq 30 ]; then
+              echo "::error::Container did not become ready for DAST scan."
+              docker logs dast-target || true
+              exit 1
+            fi
+            sleep 1
+          done
+
+          ZAP_ARGS=(-t "http://127.0.0.1:${DAST_PORT}" -r zap-baseline-report.html -w zap-baseline-report.md -J zap-baseline-report.json -I)
+          if [ -f "$ZAP_RULES_FILE" ]; then
+            cp "$ZAP_RULES_FILE" zap-reports/rules.tsv
+            ZAP_ARGS+=(-c rules.tsv)
+          fi
+
+          set +e
+          docker run --rm --network host \
+            -v "${PWD}/zap-reports:/zap/wrk/:rw" \
+            ghcr.io/zaproxy/zaproxy:stable \
+            zap-baseline.py "${ZAP_ARGS[@]}"
+          ZAP_RC=$?
+          set -e
+          echo "OWASP ZAP exited with code ${ZAP_RC}"
+
+          REPORT_JSON="zap-reports/zap-baseline-report.json"
+          if [ ! -f "$REPORT_JSON" ]; then
+            echo "::error::OWASP ZAP did not produce ${REPORT_JSON}"
+            exit 1
+          fi
+
+          IGNORED_IDS="[]"
+          if [ -f "$ZAP_RULES_FILE" ]; then
+            IGNORED_IDS="$(awk -F'\t' '$1 !~ /^#/ && $2 == "IGNORE" {print $1}' "$ZAP_RULES_FILE" | jq -R . | jq -s .)"
+          fi
+
+          HIGH=$(jq --argjson ign "$IGNORED_IDS" '[.site[]?.alerts[]? | select((.pluginid as $id | $ign | index($id)) | not) | select(.riskcode == "3")] | length' "$REPORT_JSON")
+          MEDIUM=$(jq --argjson ign "$IGNORED_IDS" '[.site[]?.alerts[]? | select((.pluginid as $id | $ign | index($id)) | not) | select(.riskcode == "2")] | length' "$REPORT_JSON")
+          LOW=$(jq --argjson ign "$IGNORED_IDS" '[.site[]?.alerts[]? | select((.pluginid as $id | $ign | index($id)) | not) | select(.riskcode == "1")] | length' "$REPORT_JSON")
+          INFO=$(jq --argjson ign "$IGNORED_IDS" '[.site[]?.alerts[]? | select((.pluginid as $id | $ign | index($id)) | not) | select(.riskcode == "0")] | length' "$REPORT_JSON")
+
+          {
+            echo "## Automated Pen Test (OWASP ZAP Baseline)"
+            echo "| Severity | Findings | Policy |"
+            echo "| :--- | :---: | :--- |"
+            echo "| **High** | ${HIGH} | Blocking |"
+            echo "| **Medium** | ${MEDIUM} | Blocking |"
+            echo "| Low | ${LOW} | Warning (report artifact) |"
+            echo "| Informational | ${INFO} | Info (report artifact) |"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "high=${HIGH}" >> "$GITHUB_OUTPUT"
+          echo "medium=${MEDIUM}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload OWASP ZAP Baseline pen-test report artifact
+        if: always() && inputs.enable_dast && hashFiles('zap-reports/zap-baseline-report.*') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: owasp-zap-baseline-report
+          path: zap-reports/zap-baseline-report.*
+          retention-days: 30
+
+      - name: Enforce OWASP ZAP DAST gate (Fail on High/Medium)
+        if: inputs.enable_dast && (steps.zap_baseline.outputs.high != '0' || steps.zap_baseline.outputs.medium != '0')
+        shell: bash
+        run: |
+          echo "::error::OWASP ZAP Baseline found High (${{ steps.zap_baseline.outputs.high }}) or Medium (${{ steps.zap_baseline.outputs.medium }}) vulnerabilities. Download the 'owasp-zap-baseline-report' artifact to inspect findings."
+          exit 1
 
       - name: Extract Docker metadata (tags & OCI labels)
         id: meta
@@ -593,14 +755,140 @@ jobs:
           echo "- **Image:** \`${IMAGE_REF}\`" >> "$GITHUB_STEP_SUMMARY"
 
   # ============================================================================
+  # Stage 4b: On-Demand Active Pen Test (OWASP ZAP Full Scan against TEST only)
+  # ============================================================================
+  dast-full-test:
+    name: Active Pen Test (ZAP Full on Test)
+    needs: [build-and-scan, deploy-test]
+    if: >-
+      always() &&
+      inputs.run_full_pentest &&
+      github.event_name != 'pull_request' &&
+      needs.build-and-scan.result == 'success' &&
+      (needs.deploy-test.result == 'success' || needs.deploy-test.result == 'skipped')
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ inputs.test_environment }}
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Log in to container registry (fallback if testing ephemerally)
+        if: vars.SMOKE_TEST_BASE_URL == '' && vars.APP_URL == ''
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ inputs.registry }}
+          username: ${{ secrets.REGISTRY_USERNAME || github.actor }}
+          password: ${{ secrets.REGISTRY_PASSWORD || secrets.GITHUB_TOKEN }}
+
+      - name: Run OWASP ZAP Full Active Pen Test (Test Environment Only)
+        id: zap_full
+        shell: bash
+        env:
+          TARGET_URL: ${{ vars.SMOKE_TEST_BASE_URL || vars.APP_URL }}
+          IMAGE_REF: ${{ needs.build-and-scan.outputs.image_ref }}
+          DAST_PORT: ${{ inputs.dast_port }}
+          HEALTHCHECK_PATH: ${{ inputs.healthcheck_path }}
+          ZAP_RULES_FILE: ${{ inputs.dast_rules_file }}
+        run: |
+          set -euo pipefail
+          mkdir -p zap-full-reports
+          chmod 777 zap-full-reports
+
+          cleanup() {
+            docker rm -f dast-full-target >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          SCAN_URL="$TARGET_URL"
+          if [ -z "$SCAN_URL" ]; then
+            echo "No remote test URL configured; booting immutable image ${IMAGE_REF} ephemerally for full active pen test."
+            docker run -d --name dast-full-target \
+              --read-only --tmpfs /tmp \
+              --cap-drop ALL \
+              --security-opt no-new-privileges:true \
+              -e APP_ENV=test-pentest \
+              -p "127.0.0.1:${DAST_PORT}:${DAST_PORT}" \
+              "${IMAGE_REF}"
+
+            for i in $(seq 1 30); do
+              if curl -fsS "http://127.0.0.1:${DAST_PORT}${HEALTHCHECK_PATH}" >/dev/null 2>&1; then
+                break
+              fi
+              sleep 1
+            done
+            SCAN_URL="http://127.0.0.1:${DAST_PORT}"
+          fi
+
+          ZAP_ARGS=(-t "${SCAN_URL}" -r zap-full-report.html -w zap-full-report.md -J zap-full-report.json -I)
+          if [ -f "$ZAP_RULES_FILE" ]; then
+            cp "$ZAP_RULES_FILE" zap-full-reports/rules.tsv
+            ZAP_ARGS+=(-c rules.tsv)
+          fi
+
+          set +e
+          docker run --rm --network host \
+            -v "${PWD}/zap-full-reports:/zap/wrk/:rw" \
+            ghcr.io/zaproxy/zaproxy:stable \
+            zap-full-scan.py "${ZAP_ARGS[@]}"
+          set -e
+
+          REPORT_JSON="zap-full-reports/zap-full-report.json"
+          IGNORED_IDS="[]"
+          if [ -f "$ZAP_RULES_FILE" ]; then
+            IGNORED_IDS="$(awk -F'\t' '$1 !~ /^#/ && $2 == "IGNORE" {print $1}' "$ZAP_RULES_FILE" | jq -R . | jq -s .)"
+          fi
+
+          HIGH=$(jq --argjson ign "$IGNORED_IDS" '[.site[]?.alerts[]? | select((.pluginid as $id | $ign | index($id)) | not) | select(.riskcode == "3")] | length' "$REPORT_JSON")
+          MEDIUM=$(jq --argjson ign "$IGNORED_IDS" '[.site[]?.alerts[]? | select((.pluginid as $id | $ign | index($id)) | not) | select(.riskcode == "2")] | length' "$REPORT_JSON")
+          LOW=$(jq --argjson ign "$IGNORED_IDS" '[.site[]?.alerts[]? | select((.pluginid as $id | $ign | index($id)) | not) | select(.riskcode == "1")] | length' "$REPORT_JSON")
+          INFO=$(jq --argjson ign "$IGNORED_IDS" '[.site[]?.alerts[]? | select((.pluginid as $id | $ign | index($id)) | not) | select(.riskcode == "0")] | length' "$REPORT_JSON")
+
+          {
+            echo "## Active Pen Test (OWASP ZAP Full Scan — Test Env)"
+            echo "- **Target:** \`${SCAN_URL}\`"
+            echo "| Severity | Findings | Policy |"
+            echo "| :--- | :---: | :--- |"
+            echo "| **High** | ${HIGH} | Blocking |"
+            echo "| **Medium** | ${MEDIUM} | Blocking |"
+            echo "| Low | ${LOW} | Warning |"
+            echo "| Informational | ${INFO} | Info |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "high=${HIGH}" >> "$GITHUB_OUTPUT"
+          echo "medium=${MEDIUM}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload OWASP ZAP Full Active Pen Test artifact
+        if: always() && hashFiles('zap-full-reports/zap-full-report.*') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: owasp-zap-full-pentest-report
+          path: zap-full-reports/zap-full-report.*
+          retention-days: 30
+
+      - name: Enforce Full Active Pen Test gate (Fail on High/Medium)
+        if: steps.zap_full.outputs.high != '0' || steps.zap_full.outputs.medium != '0'
+        shell: bash
+        run: |
+          echo "::error::OWASP ZAP Full Active Pen Test found High (${{ steps.zap_full.outputs.high }}) or Medium (${{ steps.zap_full.outputs.medium }}) vulnerabilities. Production promotion blocked."
+          exit 1
+
+  # ============================================================================
   # Stage 5: Promote to PROD (v* release tags or manual approval gate)
   # ============================================================================
   deploy-prod:
     name: Release to Production
-    needs: [build-and-scan, deploy-test]
+    needs: [build-and-scan, deploy-test, dast-full-test]
     if: >-
+      always() &&
       inputs.enable_deploy &&
       github.event_name != 'pull_request' &&
+      needs.build-and-scan.result == 'success' &&
+      needs.deploy-test.result == 'success' &&
+      (needs.dast-full-test.result == 'success' || needs.dast-full-test.result == 'skipped') &&
       needs.build-and-scan.outputs.promote_prod == 'true'
     runs-on: ubuntu-latest
     environment:

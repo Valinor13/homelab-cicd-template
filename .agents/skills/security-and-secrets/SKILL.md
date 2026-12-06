@@ -42,12 +42,15 @@ When the user is ready to connect an environment to a Linux Docker host:
 4. **Immediately delete the temporary private key file** from disk after confirming upload; hand the user only the single `.pub` line to add to the homelab host's `~/.ssh/authorized_keys`.
 5. Set environment variables (`DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_PATH`, optional `DEPLOY_PORT`, `APP_URL`, and `SSH_KNOWN_HOSTS` from `ssh-keyscan`) via `gh variable set --repo <owner>/<repo> --env <env>`.
 
-## Workflow 4: Trivy / Hadolint Failure Triage
-When CI flags a vulnerability or lint error:
-1. Inspect the failing GitHub Actions run (`gh run view <id> --log-failed`).
-2. **Preferred fix**: Upgrade the base image tag, OS package, or app dependency and re-test locally.
-3. **If no upstream fix exists** (and risk is acceptable for homelab context): Draft a time-bounded entry for `.trivyignore`:
-   ```text
-   CVE-YYYY-NNNNN exp:YYYY-MM-DD  # Upstream fix pending; mitigated by <control>
-   ```
-   Present the CVE severity, exposure, mitigation, and expiry date to the user for executive approval before committing.
+## Workflow 4: Trivy / Hadolint / Semgrep / ZAP Triage
+When CI flags a CVE, SAST finding, DAST alert, or lint error:
+1. Inspect the failing GitHub Actions run (`gh run view <id> --log-failed`) and download the `owasp-zap-baseline-report` / `owasp-zap-full-pentest-report` artifact when DAST fails.
+2. **Preferred fix**: Patch the vulnerable code, add missing HTTP security headers/CSP, or upgrade the base image/dependency, then re-test locally.
+3. **If a waiver is genuinely required** (e.g., upstream fix pending or TLS-proxy-handled header): Draft a justified waiver in `.trivyignore` (`CVE-YYYY-NNNNN exp:YYYY-MM-DD # reason`) or `.zap/rules.tsv` and obtain executive sign-off before committing.
+
+## Workflow 5: Tailscale & Network Exposure Pen-Test Checklist
+Before exposing any app on the home LAN or over **Tailscale** (Phase D design & Phase G pre-prod sign-off):
+1. **Tailnet Isolation (ACLs & Tags)**: Tag homelab hosts (`tag:homelab-dev`, `tag:homelab-test`, `tag:homelab-prod`) so untrusted LAN/IoT devices cannot reach `prod`, and only authorized devices access admin ports.
+2. **Tailscale Serve vs. Funnel**: Default to `tailscale serve` (private tailnet HTTPS + optional `Tailscale-User-Login` identity header). Never enable `tailscale funnel` (public internet exposure) without an explicit ADR in `docs/togaf/adr/`.
+3. **App-Layer Defenses**: Verify strict HTTP security headers (zero-`unsafe-inline` CSP, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, hidden server banner), CSRF protection on state-changing routes, input validation, and auth/IDOR checks.
+4. **Pre-Prod Active Pen Test**: Before cutting a major `v*.*.*` release of any network-exposed app, trigger `workflow_dispatch` with `run_full_pentest: true` against the **`test`** environment (never `prod`) and review the uploaded `owasp-zap-full-pentest-report` artifact.

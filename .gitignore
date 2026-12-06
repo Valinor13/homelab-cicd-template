@@ -14,6 +14,9 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 trivy-results.sarif
+semgrep.sarif
+zap-reports/
+zap-full-reports/
 
 # OS & editor files
 .DS_Store

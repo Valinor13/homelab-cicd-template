@@ -41,9 +41,11 @@ flowchart LR
 - **Stack & Base Image:** (Language, framework, minimal base image)
 - **Container Topology & Ports:** (Single container vs. app + DB sidecar; exposed ports; volumes)
 - **Target Architectures:** `linux/amd64,linux/arm64`
-- **Security Posture (managed via `security-and-secrets` skill):**
+- **Security & Network Exposure Posture (managed via `security-and-secrets` skill):**
   - Non-root user, `read_only: true` (where compatible), `cap_drop: [ALL]`, `no-new-privileges:true`
-  - Auth model (LAN-trusted / reverse-proxy auth / app login)
+  - Strict HTTP security headers (zero-`unsafe-inline` CSP, `X-Frame-Options: DENY`, `nosniff`, hidden server banner)
+  - Network exposure: LAN-only / `tailscale serve` (private tailnet HTTPS + ACL tag) / reverse proxy (no `tailscale funnel` without ADR)
+  - Automated security gates: Semgrep SAST + Trivy FS/Image + OWASP ZAP Baseline DAST (fails on High/Medium) + optional ZAP Full Active Scan on `test`
   - Secrets stored in GitHub Environments (`dev`, `test`, `prod`) and host `.env` only
 
 ---

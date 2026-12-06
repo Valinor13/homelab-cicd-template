@@ -1,6 +1,6 @@
 import unittest
 
-from app.server import build_health_payload, render_landing_page
+from app.server import SECURITY_HEADERS, build_health_payload, render_landing_page
 
 
 class TestServer(unittest.TestCase):
@@ -19,6 +19,14 @@ class TestServer(unittest.TestCase):
         self.assertIn("Home Labs", html)
         self.assertIn("Template Online", html)
         self.assertIn("<svg", html)
+        self.assertIn('href="/styles.css"', html)
+        self.assertIn('src="/app.js"', html)
+
+    def test_security_headers_enforce_strict_csp(self) -> None:
+        csp = SECURITY_HEADERS["Content-Security-Policy"]
+        self.assertNotIn("unsafe-inline", csp)
+        self.assertEqual(SECURITY_HEADERS["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(SECURITY_HEADERS["X-Frame-Options"], "DENY")
 
 
 if __name__ == "__main__":

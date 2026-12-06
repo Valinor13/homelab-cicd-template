@@ -1,0 +1,8 @@
+# OWASP ZAP Baseline & Full Scan Rules (Tab-separated: pluginId<TAB>action<TAB>reason)
+# Actions: IGNORE | WARN | FAIL
+# Policy: High & Medium alerts fail the build in reusable-container-cicd.yml; Low & Info report as warnings.
+# Only add IGNORE rules with explicit justification and executive approval.
+
+# TLS / HSTS is terminated at Tailscale Serve or homelab reverse proxy, not inside the plain-HTTP container in CI.
+10035	IGNORE	Strict-Transport-Security header is enforced at Tailscale Serve / reverse proxy TLS termination
+10096	WARN	Timestamp disclosure is informational on local API timestamps

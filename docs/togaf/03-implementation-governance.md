@@ -5,7 +5,8 @@
 ## Architecture & Security Compliance Checklist
 - [ ] Approved requirements in [requirements.md](./requirements.md) implemented & tested
 - [ ] Seed data / local fixtures wired into `compose.dev.yml` (if applicable) and strictly disabled in `prod`
-- [ ] Security review completed via `security-and-secrets` skill (non-root, hardened compose, zero committed secrets)
+- [ ] Security & Tailscale exposure checklist completed via `security-and-secrets` skill (non-root, hardened compose, strict CSP/headers, zero committed secrets)
+- [ ] SAST (Semgrep) & DAST (OWASP ZAP Baseline) clean (0 High / 0 Medium); optional ZAP Full Active Pen Test run on `test` before major `prod` exposure
 - [ ] Major trade-offs captured in [adr/](./adr/)
 
 ## Local Verification & PM Walkthrough Evidence

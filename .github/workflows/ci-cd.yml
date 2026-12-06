@@ -22,6 +22,10 @@ on:
           - dev
           - test
           - prod
+      run_full_pentest:
+        description: "Run on-demand OWASP ZAP Full Active Pen Test against test environment"
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -47,10 +51,14 @@ jobs:
       test_command: ""                    # Optional runner test command (e.g. "npm test" or "pytest")
       compose_file: "compose.yml"
 
-      # --- Security & TOGAF Governance Gates ---
+      # --- Security, Pen Testing (SAST/DAST) & TOGAF Governance Gates ---
       trivy_severity: "HIGH,CRITICAL"
       trivy_ignore_unfixed: true
       trivy_fail_on_findings: true
+      enable_sast: true                   # Semgrep SAST (OWASP Top 10 + security-audit, fails on High/Medium)
+      enable_dast: true                   # OWASP ZAP Baseline against live container (fails on High/Medium)
+      dast_port: "8080"                   # Container HTTP port for ZAP scan
+      run_full_pentest: ${{ inputs.run_full_pentest || false }}
       require_togaf_docs: true            # Publishes docs/togaf/STATUS.md into every CI run summary
 
       # --- Environment Promotion (dev -> test -> prod) ---
