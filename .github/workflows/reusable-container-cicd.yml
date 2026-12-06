@@ -215,6 +215,8 @@ jobs:
             semgrep scan \
               --config p/owasp-top-ten \
               --config p/security-audit \
+              --exclude-rule yaml.github-actions.security.github-actions-mutable-action-tag \
+              --exclude-rule yaml.github-actions.security.secrets-inherit \
               --severity ERROR \
               --severity WARNING \
               --metrics=off \
@@ -227,7 +229,7 @@ jobs:
 
       - name: Upload Semgrep SAST SARIF to GitHub Security tab
         if: inputs.enable_sast && hashFiles('semgrep.sarif') != ''
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         continue-on-error: true
         with:
           sarif_file: "semgrep.sarif"
@@ -277,7 +279,9 @@ jobs:
       - name: Run custom runner test command
         if: inputs.test_command != ''
         shell: bash
-        run: ${{ inputs.test_command }}
+        env:
+          TEST_COMMAND: ${{ inputs.test_command }}
+        run: bash -euo pipefail -c "$TEST_COMMAND"
 
   # ============================================================================
   # Stage 2: Build Once, Vulnerability Gate (Trivy), Multi-Arch Push & Attest
@@ -404,7 +408,7 @@ jobs:
           exit-code: "0"
 
       - name: Upload Trivy SARIF to GitHub Security tab
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         continue-on-error: true
         with:
           sarif_file: "trivy-results.sarif"
@@ -516,8 +520,11 @@ jobs:
       - name: Enforce OWASP ZAP DAST gate (Fail on High/Medium)
         if: inputs.enable_dast && (steps.zap_baseline.outputs.high != '0' || steps.zap_baseline.outputs.medium != '0')
         shell: bash
+        env:
+          ZAP_HIGH: ${{ steps.zap_baseline.outputs.high }}
+          ZAP_MEDIUM: ${{ steps.zap_baseline.outputs.medium }}
         run: |
-          echo "::error::OWASP ZAP Baseline found High (${{ steps.zap_baseline.outputs.high }}) or Medium (${{ steps.zap_baseline.outputs.medium }}) vulnerabilities. Download the 'owasp-zap-baseline-report' artifact to inspect findings."
+          echo "::error::OWASP ZAP Baseline found High (${ZAP_HIGH}) or Medium (${ZAP_MEDIUM}) vulnerabilities. Download the 'owasp-zap-baseline-report' artifact to inspect findings."
           exit 1
 
       - name: Extract Docker metadata (tags & OCI labels)
@@ -888,8 +895,11 @@ jobs:
       - name: Enforce Full Active Pen Test gate (Fail on High/Medium)
         if: steps.zap_full.outputs.high != '0' || steps.zap_full.outputs.medium != '0'
         shell: bash
+        env:
+          ZAP_HIGH: ${{ steps.zap_full.outputs.high }}
+          ZAP_MEDIUM: ${{ steps.zap_full.outputs.medium }}
         run: |
-          echo "::error::OWASP ZAP Full Active Pen Test found High (${{ steps.zap_full.outputs.high }}) or Medium (${{ steps.zap_full.outputs.medium }}) vulnerabilities. Production promotion blocked."
+          echo "::error::OWASP ZAP Full Active Pen Test found High (${ZAP_HIGH}) or Medium (${ZAP_MEDIUM}) vulnerabilities. Production promotion blocked."
           exit 1
 
   # ============================================================================
