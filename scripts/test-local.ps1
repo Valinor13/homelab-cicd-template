@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
     One-command local verification for PM/Executive self-testing.
-    Checks TOGAF docs, validates Compose, runs Docker unit tests, boots the
+    Checks architecture governance docs, validates Compose, runs Docker unit tests, boots the
     hardened container, and probes /healthz.
 .EXAMPLE
     .\scripts\test-local.ps1
@@ -20,13 +20,13 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 Push-Location $repoRoot
 
 try {
-    Write-Host "=== 1/4: Checking TOGAF ADM collateral ===" -ForegroundColor Cyan
-    foreach ($file in @("docs\togaf\STATUS.md", "docs\togaf\requirements.md")) {
+    Write-Host "=== 1/4: Checking architecture governance collateral ===" -ForegroundColor Cyan
+    foreach ($file in @("docs\architecture\STATUS.md", "docs\architecture\requirements.md")) {
         if (-not (Test-Path $file)) {
-            throw "Missing required TOGAF collateral file: $file"
+            throw "Missing required architecture collateral file: $file"
         }
     }
-    Write-Host "  OK: TOGAF STATUS.md and requirements.md present." -ForegroundColor Green
+    Write-Host "  OK: Architecture STATUS.md and requirements.md present." -ForegroundColor Green
 
     Write-Host "`n=== 2/4: Validating Docker Compose config ===" -ForegroundColor Cyan
     docker compose -f compose.yml config -q
@@ -48,8 +48,8 @@ try {
     $env:APP_PORT = "$Port"
     $env:SEC_BUILD_SHA = $shortSha
     $env:SEC_EVAL_TIMESTAMP = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd HH:mm UTC")
-    $env:SEC_TOGAF_STATE = "pass"
-    $env:SEC_TOGAF_STATUS = "STATUS.md & requirements.md verified locally"
+    $env:SEC_ARCH_STATE = "pass"
+    $env:SEC_ARCH_STATUS = "STATUS.md & requirements.md verified locally"
     $env:SEC_TESTS_STATE = "pass"
     $env:SEC_TESTS_STATUS = "Compose valid + Docker --target test passed"
     docker compose -f compose.yml -f compose.dev.yml up -d --build --wait

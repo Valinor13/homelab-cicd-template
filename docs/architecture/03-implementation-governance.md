@@ -1,4 +1,4 @@
-# Phase G: Implementation Governance & Local Evaluation
+# Gate 4: Implementation Governance & Local Evaluation
 
 - **Status:** `Not Started`
 

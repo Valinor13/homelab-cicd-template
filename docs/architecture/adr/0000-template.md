@@ -2,7 +2,7 @@
 
 - **Status:** Proposed | Accepted | Superseded
 - **Date:** YYYY-MM-DD
-- **TOGAF Phase:** Phase A / B / C / D / E-F / G
+- **Architecture Gate:** Gate 1 / Gate 2 / Gate 3 / Gate 4 / Gate 5
 - **Deciders:** Executive Sponsor (PM) & Lead Architect
 
 ## Context

@@ -1,11 +1,11 @@
-# Phases A–D: Architecture Design Brief
+# Gate 2: Architecture Design Brief
 
 - **Status:** `Not Started`
-- **Covers:** Phase A (Vision) + Phase B (Business) + Phase C (Data & Application) + Phase D (Technology & Security)
+- **Covers:** Vision & Scope, Business & Operations, Data & Application, Technology, Branding & Security
 
 ---
 
-## 1. Architecture Vision (Phase A)
+## 1. Vision & Scope
 - **Problem Statement:** What homelab or personal need does this app solve?
 - **Success Metrics:** How will we know v0.1.0 succeeded?
 - **MVP Scope (In):**
@@ -21,7 +21,7 @@ flowchart LR
 
 ---
 
-## 2. User Journeys & Operational Needs (Phase B)
+## 2. User Journeys & Operational Needs
 - **Primary User Journeys:**
   1. `<Journey 1: Trigger -> Steps -> Outcome>`
   2. `<Journey 2: Trigger -> Steps -> Outcome>`
@@ -30,14 +30,14 @@ flowchart LR
 
 ---
 
-## 3. Data, APIs & Integrations (Phase C)
+## 3. Data, APIs & Integrations
 - **Core Data Entities & Storage:** (e.g., Stateless, SQLite volume, PostgreSQL, Redis)
 - **Key Interfaces / Endpoints:** (`/healthz`, UI routes, REST/webhook endpoints)
 - **Integrations With Other Homelab Apps:** (none / specific app APIs)
 
 ---
 
-## 4. Technology, Containers, Branding & Security (Phase D)
+## 4. Technology, Containers, Branding & Security
 - **Stack & Base Image:** (Language, framework, minimal base image — or upstream third-party image)
 - **Container Topology & Ports:** (Single container vs. app + DB sidecar; exposed ports; volumes)
 - **Target Architectures:** `linux/amd64,linux/arm64`
@@ -53,5 +53,5 @@ flowchart LR
 
 ---
 
-## Executive Gate Sign-Off (Phases A–D)
+## Executive Gate Sign-Off (Design Brief)
 - [ ] Vision, journeys, data/API design, and tech/security architecture approved

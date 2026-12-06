@@ -1,4 +1,4 @@
-# Phase H: Architecture Change Management
+# Gate 5: Operations & Architecture Change Management
 
 - **Status:** `Not Started`
 

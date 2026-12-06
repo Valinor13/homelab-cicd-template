@@ -1,4 +1,4 @@
-# Phases E & F: Roadmap, Seed Data & Verification Plan
+# Gate 3: Roadmap, Seed Data & Verification Plan
 
 - **Status:** `Not Started`
 
@@ -31,4 +31,4 @@
 3. Tag `v0.1.0` -> Approve `prod` Required Reviewer gate -> Verify live release
 
 ## Executive Gate Sign-Off (Build Authorization)
-- [ ] Work packages, seed data plan, and acceptance tests approved to begin Phase G build
+- [ ] Work packages, seed data plan, and acceptance tests approved to begin Gate 4 implementation

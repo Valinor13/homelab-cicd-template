@@ -31,14 +31,14 @@ cleanup_on_error() {
 }
 trap cleanup_on_error ERR
 
-echo "=== 1/4: Checking TOGAF ADM collateral ==="
-for file in "docs/togaf/STATUS.md" "docs/togaf/requirements.md"; do
+echo "=== 1/4: Checking architecture governance collateral ==="
+for file in "docs/architecture/STATUS.md" "docs/architecture/requirements.md"; do
   if [ ! -f "$file" ]; then
-    echo "Missing required TOGAF collateral file: $file" >&2
+    echo "Missing required architecture collateral file: $file" >&2
     exit 1
   fi
 done
-echo "  OK: TOGAF STATUS.md and requirements.md present."
+echo "  OK: Architecture STATUS.md and requirements.md present."
 
 echo ""
 echo "=== 2/4: Validating Docker Compose config ==="
@@ -58,8 +58,8 @@ EVAL_TIME="$(date -u '+%Y-%m-%d %H:%M UTC')"
 export APP_PORT="${PORT}"
 export SEC_BUILD_SHA="${SHORT_SHA}"
 export SEC_EVAL_TIMESTAMP="${EVAL_TIME}"
-export SEC_TOGAF_STATE="pass"
-export SEC_TOGAF_STATUS="STATUS.md & requirements.md verified locally"
+export SEC_ARCH_STATE="pass"
+export SEC_ARCH_STATUS="STATUS.md & requirements.md verified locally"
 export SEC_TESTS_STATE="pass"
 export SEC_TESTS_STATUS="Compose valid + Docker --target test passed"
 

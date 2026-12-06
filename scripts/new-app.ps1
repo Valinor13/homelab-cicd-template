@@ -2,7 +2,7 @@
 .SYNOPSIS
     Creates a new standalone app repository from porcupinecactus/homelab-cicd-template,
     bootstraps its dev/test/prod GitHub Environments, clones it locally, and stamps
-    the app name and owner into TOGAF collateral and starter config.
+    the app name and owner into architecture collateral and starter config.
 .EXAMPLE
     .\scripts\new-app.ps1 -AppName "media-tracker"
 .EXAMPLE
@@ -53,8 +53,8 @@ if (Test-Path $envScript) {
     & $envScript -Repo $fullRepo -RequireProdApproval:$RequireProdApproval
 }
 
-Write-Host "`n=== 4/4: Stamping app name and owner into TOGAF collateral and .env.example ===" -ForegroundColor Cyan
-$statusPath = Join-Path $targetDir "docs\togaf\STATUS.md"
+Write-Host "`n=== 4/4: Stamping app name and owner into architecture collateral and .env.example ===" -ForegroundColor Cyan
+$statusPath = Join-Path $targetDir "docs\architecture\STATUS.md"
 if (Test-Path $statusPath) {
     $statusContent = (Get-Content $statusPath -Raw)
     $statusContent = $statusContent.Replace("<Replace with App Name>", $AppName)
@@ -62,7 +62,7 @@ if (Test-Path $statusPath) {
     $statusContent | Set-Content $statusPath -NoNewline
 }
 
-$prelimPath = Join-Path $targetDir "docs\togaf\00-preliminary.md"
+$prelimPath = Join-Path $targetDir "docs\architecture\00-principles.md"
 if (Test-Path $prelimPath) {
     (Get-Content $prelimPath -Raw).Replace("<owner>/<repo>", $fullRepo) | Set-Content $prelimPath -NoNewline
 }
@@ -74,5 +74,5 @@ if (Test-Path $envExamplePath) {
 
 Write-Host "`nReady! Next steps:" -ForegroundColor Green
 Write-Host "  1. Open $targetDir as your active workspace in Antigravity IDE."
-Write-Host "  2. Tell Antigravity: 'Let's start the TOGAF ADM Preliminary & Phases A-D Design Brief for $AppName.'"
+Write-Host "  2. Tell Antigravity: 'Let's start the architecture principles and design brief for $AppName.'"
 Write-Host "  3. Test locally anytime with: .\scripts\test-local.ps1 -KeepRunning (Windows) or ./scripts/test-local.sh --keep-running (macOS/Linux)"

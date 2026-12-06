@@ -16,5 +16,5 @@ services:
       SEC_EVAL_TIMESTAMP: ${SEC_EVAL_TIMESTAMP:-local-runtime}
       SEC_TESTS_STATE: ${SEC_TESTS_STATE:-info}
       SEC_TESTS_STATUS: ${SEC_TESTS_STATUS:-Verified on build (--target test)}
-      SEC_TOGAF_STATE: ${SEC_TOGAF_STATE:-info}
-      SEC_TOGAF_STATUS: ${SEC_TOGAF_STATUS:-STATUS.md & requirements.md present}
+      SEC_ARCH_STATE: ${SEC_ARCH_STATE:-info}
+      SEC_ARCH_STATUS: ${SEC_ARCH_STATUS:-STATUS.md & requirements.md present}

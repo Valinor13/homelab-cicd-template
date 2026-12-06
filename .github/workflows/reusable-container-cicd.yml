@@ -93,16 +93,16 @@ on:
         type: string
         required: false
         default: "/healthz"
-      require_togaf_docs:
-        description: "Verify TOGAF ADM collateral (docs/togaf/STATUS.md & requirements.md) and publish status to run summary"
+      require_arch_docs:
+        description: "Verify best-practice architecture collateral (docs/architecture/STATUS.md & requirements.md) and publish status to run summary"
         type: boolean
         required: false
         default: true
-      togaf_status_path:
-        description: "Path to the TOGAF ADM STATUS.md tracker"
+      arch_status_path:
+        description: "Path to the Architecture Governance STATUS.md tracker"
         type: string
         required: false
-        default: "docs/togaf/STATUS.md"
+        default: "docs/architecture/STATUS.md"
       enable_sast:
         description: "Run Semgrep SAST (OWASP Top 10 + security-audit) against application source code"
         type: boolean
@@ -168,28 +168,28 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Verify & publish TOGAF ADM architecture status
+      - name: Verify & publish architecture governance status
         shell: bash
         env:
-          REQUIRE_TOGAF: ${{ inputs.require_togaf_docs }}
-          STATUS_PATH: ${{ inputs.togaf_status_path }}
+          REQUIRE_ARCH_DOCS: ${{ inputs.require_arch_docs }}
+          STATUS_PATH: ${{ inputs.arch_status_path }}
         run: |
           REQ_PATH="$(dirname "$STATUS_PATH")/requirements.md"
           if [ -f "$STATUS_PATH" ]; then
             {
-              echo "## TOGAF ADM Governance Collateral"
+              echo "## Architecture Governance Collateral"
               cat "$STATUS_PATH"
               echo ""
             } >> "$GITHUB_STEP_SUMMARY"
-            if [ ! -f "$REQ_PATH" ] && [ "$REQUIRE_TOGAF" = "true" ]; then
-              echo "::error::Missing TOGAF requirements matrix at ${REQ_PATH}"
+            if [ ! -f "$REQ_PATH" ] && [ "$REQUIRE_ARCH_DOCS" = "true" ]; then
+              echo "::error::Missing architecture requirements matrix at ${REQ_PATH}"
               exit 1
             fi
-          elif [ "$REQUIRE_TOGAF" = "true" ]; then
-            echo "::error::Missing TOGAF ADM tracker at ${STATUS_PATH} (set require_togaf_docs: false to opt out)"
+          elif [ "$REQUIRE_ARCH_DOCS" = "true" ]; then
+            echo "::error::Missing architecture status tracker at ${STATUS_PATH} (set require_arch_docs: false to opt out)"
             exit 1
           else
-            echo "TOGAF collateral not present (require_togaf_docs=false); continuing."
+            echo "Architecture collateral not present (require_arch_docs=false); continuing."
           fi
 
       - name: Scan repository for secrets & IaC/Dockerfile misconfigurations (Trivy FS)
@@ -565,8 +565,8 @@ jobs:
             SEC_EVAL_TIMESTAMP=CI Run #${{ github.run_id }}
             SEC_TESTS_STATE=pass
             SEC_TESTS_STATUS=Hadolint + Compose + Unit Tests passed
-            SEC_TOGAF_STATE=${{ inputs.require_togaf_docs && 'pass' || 'info' }}
-            SEC_TOGAF_STATUS=${{ inputs.require_togaf_docs && 'TOGAF ADM collateral verified in CI' || 'Optional (opt-out)' }}
+            SEC_ARCH_STATE=${{ inputs.require_arch_docs && 'pass' || 'info' }}
+            SEC_ARCH_STATUS=${{ inputs.require_arch_docs && 'Architecture collateral verified in CI' || 'Optional (opt-out)' }}
             SEC_SAST_STATE=${{ inputs.enable_sast && 'pass' || 'info' }}
             SEC_SAST_STATUS=${{ inputs.enable_sast && 'Semgrep OWASP Top 10: 0 High / 0 Medium' || 'Disabled for this app' }}
             SEC_TRIVY_STATE=pass

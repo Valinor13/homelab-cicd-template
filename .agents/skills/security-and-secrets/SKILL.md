@@ -17,7 +17,7 @@ Own the security posture continuously as we build and ship—so the user never h
 - **Never disable security gates**: Do not turn off Trivy or Hadolint to get a green build. Fix root causes first; use time-bounded waivers in `.trivyignore` only with executive sign-off.
 - **Least privilege everywhere**: Non-root container user, `read_only: true` (with explicit `tmpfs`/volumes for writable dirs), `cap_drop: [ALL]`, `security_opt: [no-new-privileges:true]`, minimal base images, and scoped per-environment deploy keys.
 
-## Workflow 1: Pre-Handoff Hardening & Secret Audit (Phase G)
+## Workflow 1: Pre-Handoff Hardening & Secret Audit (Gate 4: Implementation)
 Run this checklist before handing an app over for PM evaluation or pushing to GitHub:
 1. **Secret Hygiene**: Scan staged/working files for hardcoded secrets, verify `.env` is gitignored, and confirm `.env.example` contains only safe placeholders.
 2. **Dockerfile Hardening**: Verify multi-stage build, non-root `USER`, minimal base image, explicit `HEALTHCHECK`, pinned versions for stateful dependencies, and `.dockerignore` excluding `.env`, `.git`, `docs/`, `scripts/`.
@@ -49,8 +49,8 @@ When CI flags a CVE, SAST finding, DAST alert, or lint error:
 3. **If a waiver is genuinely required** (e.g., upstream fix pending or TLS-proxy-handled header): Draft a justified waiver in `.trivyignore` (`CVE-YYYY-NNNNN exp:YYYY-MM-DD # reason`) or `.zap/rules.tsv` and obtain executive sign-off before committing.
 
 ## Workflow 5: Tailscale & Network Exposure Pen-Test Checklist
-Before exposing any app on the home LAN or over **Tailscale** (Phase D design & Phase G pre-prod sign-off):
+Before exposing any app on the home LAN or over **Tailscale** (Design Brief & Implementation pre-prod sign-off):
 1. **Tailnet Isolation (ACLs & Tags)**: Tag homelab hosts (`tag:homelab-dev`, `tag:homelab-test`, `tag:homelab-prod`) so untrusted LAN/IoT devices cannot reach `prod`, and only authorized devices access admin ports.
-2. **Tailscale Serve vs. Funnel**: Default to `tailscale serve` (private tailnet HTTPS + optional `Tailscale-User-Login` identity header). Never enable `tailscale funnel` (public internet exposure) without an explicit ADR in `docs/togaf/adr/`.
+2. **Tailscale Serve vs. Funnel**: Default to `tailscale serve` (private tailnet HTTPS + optional `Tailscale-User-Login` identity header). Never enable `tailscale funnel` (public internet exposure) without an explicit ADR in `docs/architecture/adr/`.
 3. **App-Layer Defenses**: Verify strict HTTP security headers (zero-`unsafe-inline` CSP, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, hidden server banner), CSRF protection on state-changing routes, input validation, and auth/IDOR checks.
 4. **Pre-Prod Active Pen Test**: Before cutting a major `v*.*.*` release of any network-exposed app, trigger `workflow_dispatch` with `run_full_pentest: true` against the **`test`** environment (never `prod`) and review the uploaded `owasp-zap-full-pentest-report` artifact.

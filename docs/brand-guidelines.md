@@ -18,14 +18,14 @@ Every application built or configured in **Native Homelabs** follows a consisten
 
 ---
 
-## Branding Strategy by App Type (Decided in TOGAF Phases A–D)
+## Branding Strategy by App Type (Decided in the Architecture Design Brief)
 
 ### 1. Custom Apps We Build
 Apply the full **Native Homelabs** theme natively:
 - Palette tokens, Cherokee basketry top accent, `ᎣᏏᏲ • Osiyo` greeting on landing/login/status views, `mascot.jpg` emblem, and `Native Homelabs` footer/API brand metadata.
 
 ### 2. Cloned / Third-Party Open-Source Homelab Apps
-Avoid maintaining brittle source forks solely for styling. During **Phases A–D (`01-architecture-brief.md`)**, choose the lightest upgrade-safe tier:
+Avoid maintaining brittle source forks solely for styling. During the **Architecture Design Brief (`docs/architecture/01-design-brief.md`)**, choose the lightest upgrade-safe tier:
 - **Tier 1 — Native Theme / Logo / Custom CSS Mount (Preferred):** For apps supporting custom logos or CSS (e.g., Homepage, Jellyfin, Grafana, Authelia/Authentik, Gitea, Paperless, Portainer), mount `mascot.jpg` and a small `native-homelabs.css` read-only via `compose.yml` so upstream image upgrades remain 1-click.
 - **Tier 2 — Portal, SSO & Reverse-Proxy Branding:** For upstream apps with no theming hooks, keep the upstream container untouched and brand the shared **Native Homelabs** SSO/login portal, homelab dashboard card/icon, and custom reverse-proxy error pages.
-- **Tier 3 — Branded Wrapper UI / Minimal Fork (ADR Required):** Only when a custom Native Homelabs frontend wraps an upstream API or when an explicit ADR in `docs/togaf/adr/` approves maintaining a skin patch.
+- **Tier 3 — Branded Wrapper UI / Minimal Fork (ADR Required):** Only when a custom Native Homelabs frontend wraps an upstream API or when an explicit ADR in `docs/architecture/adr/` approves maintaining a skin patch.

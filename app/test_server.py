@@ -25,7 +25,7 @@ class TestServer(unittest.TestCase):
         check_ids = {item["id"] for item in payload["checks"]}
         self.assertIn("runtime_hardening", check_ids)
         self.assertIn("unit_and_compose", check_ids)
-        self.assertIn("togaf_governance", check_ids)
+        self.assertIn("arch_governance", check_ids)
         self.assertIn("sast_semgrep", check_ids)
         self.assertIn("trivy_scan", check_ids)
         self.assertIn("dast_zap", check_ids)

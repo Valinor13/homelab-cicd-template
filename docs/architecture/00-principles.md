@@ -1,4 +1,4 @@
-# Preliminary Phase: Principles & Baseline Setup
+# Gate 1: Architecture Principles & Baseline Setup
 
 - **Status:** `Not Started`
 - **Owner:** Executive Sponsor & Lead Architect

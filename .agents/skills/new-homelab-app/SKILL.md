@@ -4,8 +4,8 @@ description: >-
   Bootstraps a brand-new containerized homelab application repository from
   porcupinecactus/homelab-cicd-template, creates dev/test/prod GitHub
   Environments (with prod required reviewer approval), clones it locally, and
-  immediately starts the TOGAF ADM review. Use whenever the user wants to start
-  a new homelab app or project.
+  immediately starts the best-practice architecture review. Use whenever the
+  user wants to start a new homelab app or project.
 ---
 
 # New Homelab App Bootstrap Skill
@@ -25,7 +25,7 @@ Act as the user's Lead Enterprise Architect kicking off a new product. Handle al
      1. `gh repo create <app-slug> --template porcupinecactus/homelab-cicd-template --<private|public>`
      2. Clone into `<workspace-parent>/<app-slug>`
      3. Bootstrap `dev`, `test`, and `prod` GitHub Environments (`scripts/setup-environments.ps1` or `gh api --method PUT repos/<owner>/<app-slug>/environments/<env>`)
-     4. Stamp `<app-slug>`, `<owner>/<app-slug>`, and `gh api user --jq '.name // .login'` into `docs/togaf/STATUS.md`, `docs/togaf/00-preliminary.md`, and `.env.example`.
-3. **Transition Immediately to TOGAF ADM**:
+     4. Stamp `<app-slug>`, `<owner>/<app-slug>`, and `gh api user --jq '.name // .login'` into `docs/architecture/STATUS.md`, `docs/architecture/00-principles.md`, and `.env.example`.
+3. **Transition Immediately to Best-Practice Architecture Review**:
    - Recommend opening `<workspace-parent>/<app-slug>` as the active workspace in Antigravity IDE.
-   - Activate the **`togaf-adm`** skill right away: confirm **Preliminary** (`00-preliminary.md`) defaults and present your initial **Phases A–D Architecture Design Brief** recommendations + 3–5 sharp clarifying questions so the user can evaluate and steer immediately.
+   - Activate the **`architecture-lifecycle`** skill right away: confirm **Principles & Setup** (`00-principles.md`) defaults and present your initial **Architecture Design Brief** recommendations + 3–5 sharp clarifying questions so the user can evaluate and steer immediately.

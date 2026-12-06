@@ -1,6 +1,6 @@
-# Homelab CI/CD & TOGAF Delivery Architecture
+# Native Homelabs CI/CD & Best-Practice Architecture
 
-This document illustrates how `homelab-cicd-template` works, how individual application repositories connect to the central reusable pipeline, how security and supply-chain controls operate, and how the **TOGAF ADM** architecture workflow governs each app from concept to production.
+This document illustrates how `homelab-cicd-template` works, how individual application repositories connect to the central reusable pipeline, how security and supply-chain controls operate, and how our **Best-Practice Enterprise Architecture Lifecycle** governs each app from concept to production.
 
 ---
 
@@ -12,18 +12,18 @@ Each application lives in its own independent GitHub repository created from `ho
 flowchart TB
     subgraph TemplateRepo["Central Template Repo (Public): porcupinecactus/homelab-cicd-template"]
         RW["Reusable Workflow\nreusable-container-cicd.yml @v1"]
-        TPL["Starter Template Files\nDockerfile, compose.yml, deploy.sh\n.agents/skills/togaf-adm, docs/togaf/"]
+        TPL["Starter Template Files\nDockerfile, compose.yml, deploy.sh\n.agents/skills/architecture-lifecycle, docs/architecture/"]
     end
 
     subgraph AppA["App Repo A (Private): porcupinecactus/app-a"]
         WF_A[".github/workflows/ci-cd.yml\nregistry: ghcr.io\nplatforms: amd64,arm64"]
-        TOGAF_A["docs/togaf/ Collateral\nVision -> Tech -> Governance"]
+        ARCH_A["docs/architecture/ Collateral\nVision -> Tech -> Governance"]
         CODE_A["App Code + Dockerfile + compose.yml"]
     end
 
     subgraph AppB["App Repo B (Private): porcupinecactus/app-b"]
         WF_B[".github/workflows/ci-cd.yml\nregistry: docker.io\nplatforms: amd64"]
-        TOGAF_B["docs/togaf/ Collateral"]
+        ARCH_B["docs/architecture/ Collateral"]
         CODE_B["App Code + Dockerfile + compose.yml"]
     end
 
@@ -62,7 +62,7 @@ flowchart LR
 
     subgraph S1["Stage 1: Quality, SAST, Governance & Tests"]
         direction TB
-        G1["TOGAF ADM Status Check\ndocs/togaf/STATUS.md -> Summary"]
+        G1["Architecture Governance Check\ndocs/architecture/STATUS.md -> Summary"]
         G2["Trivy FS + Semgrep SAST\nSecrets, Misconfig & OWASP Top 10 Code Scan"]
         G3["Hadolint + Compose Validation"]
         G4["Unit Tests\nDocker --target test + test_command"]
@@ -146,26 +146,26 @@ sequenceDiagram
 
 ---
 
-## 4. Streamlined TOGAF ADM Operating Model (Executive / PM <-> Architect <-> Engineering)
+## 4. Streamlined Best-Practice Architecture Operating Model (Executive / PM <-> Architect <-> Engineering)
 
-Every app created from this template follows a streamlined 5-gate **TOGAF ADM** lifecycle powered by 4 reusable Antigravity skills (`new-homelab-app`, `togaf-adm`, `security-and-secrets`, and `evaluate-and-release`). You act as **Product Manager / Executive Sponsor** and Antigravity operates as your **Lead Enterprise Architect & Delivery Lead**, leaving traceable collateral in `docs/togaf/` at every gate.
+Every app created from this template follows a streamlined 5-gate **Enterprise Architecture Lifecycle** powered by 4 reusable Antigravity skills (`new-homelab-app`, `architecture-lifecycle`, `security-and-secrets`, and `evaluate-and-release`). You act as **Product Manager / Executive Sponsor** and Antigravity operates as your **Lead Enterprise Architect & Delivery Lead**, leaving traceable collateral in `docs/architecture/` at every gate.
 
 ```mermaid
 flowchart TD
-    RM(("Requirements Management\ndocs/togaf/requirements.md\nUpdated Continuously"))
-    SEC(("Security & Secrets Skill\nContinuous Hardening,\nKeys & Trivy Triage"))
+    RM(("Requirements Management\ndocs/architecture/requirements.md\nUpdated Continuously"))
+    SEC(("Security & Secrets Skill\nContinuous Hardening,\nKeys & SAST/DAST Triage"))
 
-    P0["Gate 1: Preliminary\n00-preliminary.md\nPrinciples & Repo Bootstrap\n(new-homelab-app)"] --> PAD
-    PAD["Gate 2: Phases A-D Combined\n01-architecture-brief.md\nVision, Journeys, Data/APIs, Tech"] --> PEF
-    PEF["Gate 3: Phases E & F\n02-roadmap-and-test-plan.md\nWork Packages, Seed Data & Test Plan"] --> PG
-    PG["Gate 4: Phase G\n03-implementation-governance.md\nBuild, Seed Fixtures & PM Local Test\n(evaluate-and-release)"] --> PH
-    PH["Gate 5: Phase H\n04-change-management.md\nOps Feedback & Next Cycle"] -.->|"Next Cycle"| PAD
+    G1["Gate 1: Principles & Setup\n00-principles.md\nPrinciples & Repo Bootstrap\n(new-homelab-app)"] --> G2
+    G2["Gate 2: Architecture Design Brief\n01-design-brief.md\nVision, Journeys, Data/APIs, Tech & Brand"] --> G3
+    G3["Gate 3: Roadmap & Verification\n02-roadmap-and-test-plan.md\nWork Packages, Seed Data & Test Plan"] --> G4
+    G4["Gate 4: Implementation & Eval\n03-implementation-governance.md\nBuild, Seed Fixtures & PM Local Test\n(evaluate-and-release)"] --> G5
+    G5["Gate 5: Operations & Change Mgmt\n04-change-management.md\nOps Feedback & Next Cycle"] -.->|"Next Cycle"| G2
 
-    RM -.-> PAD
-    RM -.-> PEF
-    RM -.-> PG
-    SEC -.-> PAD
-    SEC -.-> PG
+    RM -.-> G2
+    RM -.-> G3
+    RM -.-> G4
+    SEC -.-> G2
+    SEC -.-> G4
 
-    PG -->|"Push / Tag"| Pipe["CI/CD Pipeline\ndev -> test -> prod"]
+    G4 -->|"Push / Tag"| Pipe["CI/CD Pipeline\ndev -> test -> prod"]
 ```

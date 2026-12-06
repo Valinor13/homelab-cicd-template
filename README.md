@@ -1,10 +1,10 @@
-# Homelab CI/CD Pipeline Template
+# Native Homelabs CI/CD Pipeline Template
 
 A reusable, security-first **GitHub Actions CI/CD template** and **GitHub Template Repository** for containerized homelab applications.
 
-Each app lives in its own GitHub repository, inherits a hardened Docker + Compose baseline and an integrated **TOGAF ADM** architecture workflow (`.agents/skills/togaf-adm/` + `docs/togaf/`), and calls the central reusable workflow (`reusable-container-cicd.yml`) with per-app settings for registry, image name, CPU architectures, tests, and **`dev` → `test` → `prod`** promotion.
+Each app lives in its own GitHub repository, inherits a hardened Docker + Compose baseline and an integrated **Best-Practice Architecture Lifecycle** (`.agents/skills/architecture-lifecycle/` + `docs/architecture/`), and calls the central reusable workflow (`reusable-container-cicd.yml`) with per-app settings for registry, image name, CPU architectures, tests, SAST/DAST security gates, and **`dev` → `test` → `prod`** promotion.
 
-> See [docs/architecture.md](./docs/architecture.md) for full architecture, sequence, and TOGAF ADM diagrams.
+> See [docs/pipeline-architecture.md](./docs/pipeline-architecture.md) for full architecture, sequence, and governance diagrams, and [docs/brand-guidelines.md](./docs/brand-guidelines.md) for Native Homelabs branding standards.
 
 ## Pipeline Architecture
 
@@ -46,8 +46,8 @@ Then open the cloned folder in **Antigravity IDE**—Antigravity automatically d
 
 | Skill | What You Ask Antigravity | What It Handles For You |
 | :--- | :--- | :--- |
-| **`new-homelab-app`** | *"Start a new homelab app called X"* | Creates GitHub repo from template, sets up `dev`/`test`/`prod` (`prod` Required Reviewer on by default), clones locally, kicks off TOGAF |
-| **`togaf-adm`** | *"Let's design this app / advance to the next gate"* | Leads with recommendations + clarifying questions across Preliminary → Combined Phases A–D → Phases E–F (+ seed data plan) → Phase G → Phase H |
+| **`new-homelab-app`** | *"Start a new homelab app called X"* | Creates GitHub repo from template, sets up `dev`/`test`/`prod` (`prod` Required Reviewer on by default), clones locally, kicks off architecture review |
+| **`architecture-lifecycle`** | *"Let's design this app / advance to the next gate"* | Leads with recommendations + clarifying questions across Principles → Design Brief → Roadmap & Seed Plan → Implementation & Evaluation → Operations & Change Mgmt |
 | **`security-and-secrets`** | *"Audit security / onboard a deploy host / triage Trivy"* | Hardening audit, secret hygiene, dedicated ED25519 deploy keys via `gh secret set`, registry creds, and governed CVE waivers |
 | **`evaluate-and-release`** | *"Let me test this locally / promote to dev, test, or prod"* | Boots locally with seed data (`test-local.ps1 -KeepRunning`) + PM test checklist, then drives Git/GitHub promotion & tracks `@sha256` digests |
 
@@ -89,7 +89,7 @@ During deployment, `deploy/deploy.sh` pulls the exact immutable `image@sha256:..
 
 ## Testing Locally With Docker Desktop
 
-Run the one-command PM/Executive verification script (checks TOGAF docs, validates Compose, runs containerized unit tests, boots the hardened app, and probes `/healthz`):
+Run the one-command PM/Executive verification script (checks architecture governance docs, validates Compose, runs containerized unit tests, boots the hardened app, and probes `/healthz`):
 
 ```powershell
 # Windows — Automated pass/fail check (cleans up automatically)

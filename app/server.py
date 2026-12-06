@@ -81,10 +81,10 @@ def build_evaluations_payload() -> dict:
             "summary": os.environ.get("SEC_TESTS_STATUS", "Verified on build (--target test)"),
         },
         {
-            "id": "togaf_governance",
-            "name": "TOGAF ADM Collateral",
-            "state": os.environ.get("SEC_TOGAF_STATE", "info"),
-            "summary": os.environ.get("SEC_TOGAF_STATUS", "STATUS.md & requirements.md checked"),
+            "id": "arch_governance",
+            "name": "Architecture Governance",
+            "state": os.environ.get("SEC_ARCH_STATE", "info"),
+            "summary": os.environ.get("SEC_ARCH_STATUS", "STATUS.md & requirements.md checked"),
         },
         {
             "id": "sast_semgrep",
@@ -543,7 +543,7 @@ def render_landing_page() -> str:
         <div class="brand-col">
           <h1>Native <span>Homelabs</span></h1>
           <p class="subtitle">
-            Your hardened Docker, TOGAF &amp; SAST/DAST CI/CD container template is up, healthy, and reporting live security &amp; evaluation status.
+            Your hardened Docker, Best-Practice Architecture &amp; SAST/DAST CI/CD container template is up, healthy, and reporting live security &amp; evaluation status.
           </p>
         </div>
         <div class="mascot-wrap">
