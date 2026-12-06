@@ -1,0 +1,11 @@
+# Local development override — build directly from source on your PC:
+#   docker compose -f compose.yml -f compose.dev.yml up --build
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    environment:
+      APP_ENV: local-dev

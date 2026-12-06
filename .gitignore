@@ -1,0 +1,22 @@
+# Secrets & local overrides
+.env
+.env.*
+!.env.example
+*.secret
+*.key
+*.pem
+secrets/
+
+# Local runtime data & caches
+data/
+volumes/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+trivy-results.sarif
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp

@@ -1,0 +1,60 @@
+name: App CI/CD Pipeline
+
+on:
+  push:
+    branches:
+      - develop
+      - main
+    tags:
+      - "v*.*.*"
+  pull_request:
+    branches:
+      - develop
+      - main
+  workflow_dispatch:
+    inputs:
+      target_environment:
+        description: "Highest environment to deploy to (auto follows branch/tag rules)"
+        type: choice
+        default: auto
+        options:
+          - auto
+          - dev
+          - test
+          - prod
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  pipeline:
+    # Calls the central reusable workflow. Update @v1 when you release a new major template version.
+    # For testing changes directly inside homelab-cicd-template itself, point to ./.github/workflows/reusable-container-cicd.yml
+    uses: porcupinecactus/homelab-cicd-template/.github/workflows/reusable-container-cicd.yml@v1
+    with:
+      # --- Per-App Configuration ---
+      # Leave image_name empty to default to "<owner>/<repo>" (lowercased).
+      app_name: ""
+      registry: "ghcr.io"                 # Override to "docker.io" or a self-hosted registry per app
+      image_name: ""                      # Optional override, e.g. "porcupinecactus/my-app"
+      platforms: "linux/amd64,linux/arm64"
+
+      # --- Build & Test Hooks ---
+      dockerfile: "./Dockerfile"
+      context: "."
+      dockerfile_test_target: "test"      # Runs `docker build --target test`; set "" to skip
+      test_command: ""                    # Optional runner test command (e.g. "npm test" or "pytest")
+      compose_file: "compose.yml"
+
+      # --- Security Gate ---
+      trivy_severity: "HIGH,CRITICAL"
+      trivy_ignore_unfixed: true
+      trivy_fail_on_findings: true
+
+      # --- Environment Promotion (dev -> test -> prod) ---
+      # Deploy steps auto-skip safely until DEPLOY_HOST & SSH_PRIVATE_KEY are set per GitHub Environment.
+      enable_deploy: true
+      target_environment: ${{ inputs.target_environment || 'auto' }}
+      healthcheck_path: "/healthz"
+    secrets: inherit

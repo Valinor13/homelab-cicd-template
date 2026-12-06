@@ -1,0 +1,5 @@
+# Hadolint configuration for Dockerfile quality and security linting
+failure-threshold: error
+ignored:
+  # Allow unpinned Alpine apk packages when using rolling security updates if needed
+  - DL3018

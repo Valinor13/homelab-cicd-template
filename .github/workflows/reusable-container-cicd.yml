@@ -1,0 +1,656 @@
+name: Reusable Container CI/CD (dev -> test -> prod)
+
+on:
+  workflow_call:
+    inputs:
+      app_name:
+        description: "Application name (defaults to repository name)"
+        type: string
+        required: false
+        default: ""
+      registry:
+        description: "Target container registry (e.g., ghcr.io, docker.io, registry.homelab.local)"
+        type: string
+        required: false
+        default: "ghcr.io"
+      image_name:
+        description: "Image repository path without registry (defaults to owner/repo in lowercase)"
+        type: string
+        required: false
+        default: ""
+      dockerfile:
+        description: "Path to Dockerfile"
+        type: string
+        required: false
+        default: "./Dockerfile"
+      context:
+        description: "Docker build context directory"
+        type: string
+        required: false
+        default: "."
+      platforms:
+        description: "Target build platforms (comma-separated)"
+        type: string
+        required: false
+        default: "linux/amd64,linux/arm64"
+      dockerfile_test_target:
+        description: "Optional multi-stage Dockerfile target to run unit tests inside Docker (leave empty to skip)"
+        type: string
+        required: false
+        default: "test"
+      test_command:
+        description: "Optional shell command to run tests directly on the runner"
+        type: string
+        required: false
+        default: ""
+      compose_file:
+        description: "Path to Docker Compose file to validate and deploy"
+        type: string
+        required: false
+        default: "compose.yml"
+      trivy_severity:
+        description: "Vulnerability severities to report/gate on"
+        type: string
+        required: false
+        default: "HIGH,CRITICAL"
+      trivy_ignore_unfixed:
+        description: "Ignore vulnerabilities that do not yet have a vendor fix"
+        type: boolean
+        required: false
+        default: true
+      trivy_fail_on_findings:
+        description: "Fail the pipeline when Trivy finds vulnerabilities matching trivy_severity"
+        type: boolean
+        required: false
+        default: true
+      enable_deploy:
+        description: "Enable SSH Docker Compose deployment stages (dev -> test -> prod)"
+        type: boolean
+        required: false
+        default: true
+      target_environment:
+        description: "Highest environment to promote to on workflow_dispatch (dev, test, prod, or auto)"
+        type: string
+        required: false
+        default: "auto"
+      dev_environment:
+        description: "GitHub Environment name for Dev"
+        type: string
+        required: false
+        default: "dev"
+      test_environment:
+        description: "GitHub Environment name for Test"
+        type: string
+        required: false
+        default: "test"
+      prod_environment:
+        description: "GitHub Environment name for Production"
+        type: string
+        required: false
+        default: "prod"
+      healthcheck_path:
+        description: "Relative HTTP path used for post-deploy smoke testing (combined with SMOKE_TEST_BASE_URL)"
+        type: string
+        required: false
+        default: "/healthz"
+    secrets:
+      REGISTRY_USERNAME:
+        description: "Registry username (optional when using ghcr.io with default GITHUB_TOKEN)"
+        required: false
+      REGISTRY_PASSWORD:
+        description: "Registry password/token (optional when using ghcr.io with default GITHUB_TOKEN)"
+        required: false
+      SSH_PRIVATE_KEY:
+        description: "SSH private key for homelab Docker host deployment (can be set per GitHub Environment)"
+        required: false
+      SSH_KNOWN_HOSTS:
+        description: "Optional ssh-keyscan known_hosts entry for strict host key checking"
+        required: false
+      DEPLOY_HOST:
+        description: "Homelab host IP/hostname for the environment (can be set as Environment secret or variable)"
+        required: false
+      DEPLOY_USER:
+        description: "SSH username for the homelab host (can be set as Environment secret or variable)"
+        required: false
+      DEPLOY_PORT:
+        description: "SSH port for the homelab host (defaults to 22)"
+        required: false
+      DEPLOY_PATH:
+        description: "Remote directory on the homelab host where compose.yml lives"
+        required: false
+
+jobs:
+  # ============================================================================
+  # Stage 1: Quality, Security Misconfig/Secret Scan, Lint & Unit Tests
+  # ============================================================================
+  quality-and-lint:
+    name: Quality, Lint & Tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Scan repository for secrets & IaC/Dockerfile misconfigurations (Trivy FS)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: "fs"
+          scan-ref: "."
+          scanners: "secret,misconfig"
+          severity: ${{ inputs.trivy_severity }}
+          exit-code: ${{ inputs.trivy_fail_on_findings && '1' || '0' }}
+          ignore-unfixed: ${{ inputs.trivy_ignore_unfixed }}
+          format: "table"
+
+      - name: Lint Dockerfile with Hadolint
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: ${{ inputs.dockerfile }}
+          failure-threshold: error
+
+      - name: Validate Docker Compose file
+        if: inputs.compose_file != ''
+        shell: bash
+        env:
+          COMPOSE_FILE_PATH: ${{ inputs.compose_file }}
+        run: |
+          if [ -f "$COMPOSE_FILE_PATH" ]; then
+            IMAGE_REF="validation/local:ci" docker compose -f "$COMPOSE_FILE_PATH" config -q
+            echo "Docker Compose file '$COMPOSE_FILE_PATH' is valid."
+          else
+            echo "No compose file found at '$COMPOSE_FILE_PATH'; skipping compose validation."
+          fi
+
+      - name: Set up Docker Buildx (for containerized test target)
+        if: inputs.dockerfile_test_target != ''
+        uses: docker/setup-buildx-action@v3
+
+      - name: Run containerized test target
+        if: inputs.dockerfile_test_target != ''
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.dockerfile }}
+          target: ${{ inputs.dockerfile_test_target }}
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Run custom runner test command
+        if: inputs.test_command != ''
+        shell: bash
+        run: ${{ inputs.test_command }}
+
+  # ============================================================================
+  # Stage 2: Build Once, Vulnerability Gate (Trivy), Multi-Arch Push & Attest
+  # ============================================================================
+  build-and-scan:
+    name: Build, Scan & Publish Image
+    needs: [quality-and-lint]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      security-events: write
+      id-token: write
+      attestations: write
+    outputs:
+      image_name: ${{ steps.vars.outputs.full_image_name }}
+      image_digest: ${{ steps.push.outputs.digest }}
+      image_ref: ${{ steps.vars.outputs.full_image_name }}@${{ steps.push.outputs.digest }}
+      app_version: ${{ steps.vars.outputs.app_version }}
+      promote_dev: ${{ steps.vars.outputs.promote_dev }}
+      promote_test: ${{ steps.vars.outputs.promote_test }}
+      promote_prod: ${{ steps.vars.outputs.promote_prod }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compute image metadata & promotion targets
+        id: vars
+        shell: bash
+        env:
+          INPUT_REGISTRY: ${{ inputs.registry }}
+          INPUT_IMAGE_NAME: ${{ inputs.image_name }}
+          INPUT_APP_NAME: ${{ inputs.app_name }}
+          INPUT_TARGET_ENV: ${{ inputs.target_environment }}
+          GITHUB_REPO: ${{ github.repository }}
+          GITHUB_EVENT: ${{ github.event_name }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_REF_TYPE: ${{ github.ref_type }}
+          GITHUB_SHA_SHORT: ${{ github.sha }}
+        run: |
+          IMAGE_PATH="${INPUT_IMAGE_NAME:-$GITHUB_REPO}"
+          IMAGE_PATH="$(echo "$IMAGE_PATH" | tr '[:upper:]' '[:lower:]')"
+          FULL_IMAGE="${INPUT_REGISTRY}/${IMAGE_PATH}"
+          SHORT_SHA="${GITHUB_SHA_SHORT:0:7}"
+
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            APP_VERSION="$GITHUB_REF_NAME"
+          else
+            APP_VERSION="0.0.0-${GITHUB_REF_NAME//\//-}-${SHORT_SHA}"
+          fi
+
+          PROMOTE_DEV="false"
+          PROMOTE_TEST="false"
+          PROMOTE_PROD="false"
+
+          if [ "$GITHUB_EVENT" = "workflow_dispatch" ] && [ "$INPUT_TARGET_ENV" != "auto" ]; then
+            case "$INPUT_TARGET_ENV" in
+              dev)
+                PROMOTE_DEV="true"
+                ;;
+              test)
+                PROMOTE_DEV="true"
+                PROMOTE_TEST="true"
+                ;;
+              prod)
+                PROMOTE_DEV="true"
+                PROMOTE_TEST="true"
+                PROMOTE_PROD="true"
+                ;;
+              *)
+                echo "Unknown target_environment: $INPUT_TARGET_ENV" >&2
+                exit 1
+                ;;
+            esac
+          elif [ "$GITHUB_EVENT" != "pull_request" ]; then
+            if [ "$GITHUB_REF_TYPE" = "tag" ] && [[ "$GITHUB_REF_NAME" == v* ]]; then
+              PROMOTE_DEV="true"
+              PROMOTE_TEST="true"
+              PROMOTE_PROD="true"
+            elif [ "$GITHUB_REF_NAME" = "main" ]; then
+              PROMOTE_DEV="true"
+              PROMOTE_TEST="true"
+            elif [ "$GITHUB_REF_NAME" = "develop" ] || [ "$GITHUB_REF_NAME" = "dev" ]; then
+              PROMOTE_DEV="true"
+            fi
+          fi
+
+          {
+            echo "full_image_name=${FULL_IMAGE}"
+            echo "app_version=${APP_VERSION}"
+            echo "promote_dev=${PROMOTE_DEV}"
+            echo "promote_test=${PROMOTE_TEST}"
+            echo "promote_prod=${PROMOTE_PROD}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU (for multi-arch builds)
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build local linux/amd64 image for pre-push security scan
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.dockerfile }}
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: local-scan:ci
+          build-args: |
+            APP_VERSION=${{ steps.vars.outputs.app_version }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Scan built container image with Trivy (SARIF)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: "local-scan:ci"
+          format: "sarif"
+          output: "trivy-results.sarif"
+          severity: ${{ inputs.trivy_severity }}
+          ignore-unfixed: ${{ inputs.trivy_ignore_unfixed }}
+          exit-code: "0"
+
+      - name: Upload Trivy SARIF to GitHub Security tab
+        uses: github/codeql-action/upload-sarif@v3
+        continue-on-error: true
+        with:
+          sarif_file: "trivy-results.sarif"
+
+      - name: Enforce Trivy vulnerability gate
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: "local-scan:ci"
+          format: "table"
+          severity: ${{ inputs.trivy_severity }}
+          ignore-unfixed: ${{ inputs.trivy_ignore_unfixed }}
+          exit-code: ${{ inputs.trivy_fail_on_findings && '1' || '0' }}
+
+      - name: Extract Docker metadata (tags & OCI labels)
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.vars.outputs.full_image_name }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Log in to container registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ inputs.registry }}
+          username: ${{ secrets.REGISTRY_USERNAME || github.actor }}
+          password: ${{ secrets.REGISTRY_PASSWORD || secrets.GITHUB_TOKEN }}
+
+      - name: Build & push multi-arch image with SBOM and Provenance
+        id: push
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.dockerfile }}
+          platforms: ${{ inputs.platforms }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            APP_VERSION=${{ steps.vars.outputs.app_version }}
+          sbom: true
+          provenance: mode=max
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Generate signed build provenance attestation
+        if: github.event_name != 'pull_request' && steps.push.outputs.digest != ''
+        uses: actions/attest-build-provenance@v2
+        continue-on-error: true
+        with:
+          subject-name: ${{ steps.vars.outputs.full_image_name }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: ${{ inputs.registry == 'ghcr.io' }}
+
+      - name: Write build summary
+        shell: bash
+        env:
+          FULL_IMAGE: ${{ steps.vars.outputs.full_image_name }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+          PLATFORMS: ${{ inputs.platforms }}
+          APP_VERSION: ${{ steps.vars.outputs.app_version }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          {
+            echo "## Container Build & Security Gate"
+            echo "- **Version:** \`${APP_VERSION}\`"
+            echo "- **Platforms:** \`${PLATFORMS}\`"
+            if [ "$EVENT_NAME" = "pull_request" ]; then
+              echo "- **Status:** PR build & Trivy security gate passed (image not pushed)."
+            else
+              echo "- **Immutable Image Ref:** \`${FULL_IMAGE}@${DIGEST}\`"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ============================================================================
+  # Stage 3: Deploy to DEV (auto on develop / main / v* tags)
+  # ============================================================================
+  deploy-dev:
+    name: Deploy to Dev
+    needs: [build-and-scan]
+    if: >-
+      inputs.enable_deploy &&
+      github.event_name != 'pull_request' &&
+      needs.build-and-scan.outputs.promote_dev == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ inputs.dev_environment }}
+      url: ${{ vars.APP_URL }}
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Deploy immutable image to Dev over SSH
+        shell: bash
+        env:
+          TARGET_ENV: ${{ inputs.dev_environment }}
+          IMAGE_REF: ${{ needs.build-and-scan.outputs.image_ref }}
+          APP_VERSION: ${{ needs.build-and-scan.outputs.app_version }}
+          REGISTRY: ${{ inputs.registry }}
+          REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME || github.actor }}
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD || secrets.GITHUB_TOKEN }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST || vars.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER || vars.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || vars.DEPLOY_PORT || '22' }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH || vars.DEPLOY_PATH }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS || vars.SSH_KNOWN_HOSTS }}
+          COMPOSE_FILE: ${{ inputs.compose_file }}
+          SMOKE_TEST_BASE_URL: ${{ vars.SMOKE_TEST_BASE_URL || vars.APP_URL }}
+          HEALTHCHECK_PATH: ${{ inputs.healthcheck_path }}
+        run: |
+          if [ -z "$DEPLOY_HOST" ] || [ -z "$SSH_PRIVATE_KEY" ] || [ -z "$DEPLOY_PATH" ]; then
+            echo "### Dev Deployment Skipped" >> "$GITHUB_STEP_SUMMARY"
+            echo "Configure \`DEPLOY_HOST\`, \`DEPLOY_USER\`, \`DEPLOY_PATH\`, and \`SSH_PRIVATE_KEY\` in the **${TARGET_ENV}** GitHub Environment to enable automated deployment." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          trap 'rm -f ~/.ssh/deploy_key' EXIT
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+
+          if [ -n "$SSH_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+            STRICT_OPTS="-o StrictHostKeyChecking=yes"
+          else
+            STRICT_OPTS="-o StrictHostKeyChecking=accept-new"
+          fi
+
+          SSH_OPTS="-i ~/.ssh/deploy_key -p ${DEPLOY_PORT} ${STRICT_OPTS} -o BatchMode=yes"
+          REMOTE="${DEPLOY_USER}@${DEPLOY_HOST}"
+
+          ssh $SSH_OPTS "$REMOTE" "mkdir -p '${DEPLOY_PATH}'"
+          scp -i ~/.ssh/deploy_key -P "${DEPLOY_PORT}" $STRICT_OPTS "$COMPOSE_FILE" "${REMOTE}:${DEPLOY_PATH}/compose.yml"
+
+          printf '%s' "$REGISTRY_PASSWORD" | ssh $SSH_OPTS "$REMOTE" \
+            "docker login '${REGISTRY}' -u '${REGISTRY_USERNAME}' --password-stdin"
+
+          if [ -f "deploy/deploy.sh" ]; then
+            scp -i ~/.ssh/deploy_key -P "${DEPLOY_PORT}" $STRICT_OPTS "deploy/deploy.sh" "${REMOTE}:${DEPLOY_PATH}/deploy.sh"
+            ssh $SSH_OPTS "$REMOTE" \
+              "chmod +x '${DEPLOY_PATH}/deploy.sh' && APP_ENV='${TARGET_ENV}' APP_VERSION='${APP_VERSION}' IMAGE_REF='${IMAGE_REF}' DEPLOY_PATH='${DEPLOY_PATH}' '${DEPLOY_PATH}/deploy.sh'"
+          else
+            ssh $SSH_OPTS "$REMOTE" \
+              "cd '${DEPLOY_PATH}' && IMAGE_REF='${IMAGE_REF}' APP_ENV='${TARGET_ENV}' APP_VERSION='${APP_VERSION}' docker compose pull && IMAGE_REF='${IMAGE_REF}' APP_ENV='${TARGET_ENV}' APP_VERSION='${APP_VERSION}' docker compose up -d --remove-orphans --wait --wait-timeout 60"
+          fi
+
+          if [ -n "$SMOKE_TEST_BASE_URL" ]; then
+            URL="${SMOKE_TEST_BASE_URL%/}${HEALTHCHECK_PATH}"
+            echo "Running smoke test against ${URL}..."
+            curl --fail --silent --show-error --retry 5 --retry-delay 3 "$URL"
+          fi
+
+          echo "### Deployed to ${TARGET_ENV}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Image:** \`${IMAGE_REF}\`" >> "$GITHUB_STEP_SUMMARY"
+
+  # ============================================================================
+  # Stage 4: Promote to TEST (auto on main / v* tags after Dev passes)
+  # ============================================================================
+  deploy-test:
+    name: Promote to Test
+    needs: [build-and-scan, deploy-dev]
+    if: >-
+      inputs.enable_deploy &&
+      github.event_name != 'pull_request' &&
+      needs.build-and-scan.outputs.promote_test == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ inputs.test_environment }}
+      url: ${{ vars.APP_URL }}
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Deploy immutable image to Test over SSH
+        shell: bash
+        env:
+          TARGET_ENV: ${{ inputs.test_environment }}
+          IMAGE_REF: ${{ needs.build-and-scan.outputs.image_ref }}
+          APP_VERSION: ${{ needs.build-and-scan.outputs.app_version }}
+          REGISTRY: ${{ inputs.registry }}
+          REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME || github.actor }}
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD || secrets.GITHUB_TOKEN }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST || vars.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER || vars.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || vars.DEPLOY_PORT || '22' }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH || vars.DEPLOY_PATH }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS || vars.SSH_KNOWN_HOSTS }}
+          COMPOSE_FILE: ${{ inputs.compose_file }}
+          SMOKE_TEST_BASE_URL: ${{ vars.SMOKE_TEST_BASE_URL || vars.APP_URL }}
+          HEALTHCHECK_PATH: ${{ inputs.healthcheck_path }}
+        run: |
+          if [ -z "$DEPLOY_HOST" ] || [ -z "$SSH_PRIVATE_KEY" ] || [ -z "$DEPLOY_PATH" ]; then
+            echo "### Test Deployment Skipped" >> "$GITHUB_STEP_SUMMARY"
+            echo "Configure \`DEPLOY_HOST\`, \`DEPLOY_USER\`, \`DEPLOY_PATH\`, and \`SSH_PRIVATE_KEY\` in the **${TARGET_ENV}** GitHub Environment to enable automated deployment." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          trap 'rm -f ~/.ssh/deploy_key' EXIT
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+
+          if [ -n "$SSH_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+            STRICT_OPTS="-o StrictHostKeyChecking=yes"
+          else
+            STRICT_OPTS="-o StrictHostKeyChecking=accept-new"
+          fi
+
+          SSH_OPTS="-i ~/.ssh/deploy_key -p ${DEPLOY_PORT} ${STRICT_OPTS} -o BatchMode=yes"
+          REMOTE="${DEPLOY_USER}@${DEPLOY_HOST}"
+
+          ssh $SSH_OPTS "$REMOTE" "mkdir -p '${DEPLOY_PATH}'"
+          scp -i ~/.ssh/deploy_key -P "${DEPLOY_PORT}" $STRICT_OPTS "$COMPOSE_FILE" "${REMOTE}:${DEPLOY_PATH}/compose.yml"
+
+          printf '%s' "$REGISTRY_PASSWORD" | ssh $SSH_OPTS "$REMOTE" \
+            "docker login '${REGISTRY}' -u '${REGISTRY_USERNAME}' --password-stdin"
+
+          if [ -f "deploy/deploy.sh" ]; then
+            scp -i ~/.ssh/deploy_key -P "${DEPLOY_PORT}" $STRICT_OPTS "deploy/deploy.sh" "${REMOTE}:${DEPLOY_PATH}/deploy.sh"
+            ssh $SSH_OPTS "$REMOTE" \
+              "chmod +x '${DEPLOY_PATH}/deploy.sh' && APP_ENV='${TARGET_ENV}' APP_VERSION='${APP_VERSION}' IMAGE_REF='${IMAGE_REF}' DEPLOY_PATH='${DEPLOY_PATH}' '${DEPLOY_PATH}/deploy.sh'"
+          else
+            ssh $SSH_OPTS "$REMOTE" \
+              "cd '${DEPLOY_PATH}' && IMAGE_REF='${IMAGE_REF}' APP_ENV='${TARGET_ENV}' APP_VERSION='${APP_VERSION}' docker compose pull && IMAGE_REF='${IMAGE_REF}' APP_ENV='${TARGET_ENV}' APP_VERSION='${APP_VERSION}' docker compose up -d --remove-orphans --wait --wait-timeout 60"
+          fi
+
+          if [ -n "$SMOKE_TEST_BASE_URL" ]; then
+            URL="${SMOKE_TEST_BASE_URL%/}${HEALTHCHECK_PATH}"
+            echo "Running smoke test against ${URL}..."
+            curl --fail --silent --show-error --retry 5 --retry-delay 3 "$URL"
+          fi
+
+          echo "### Promoted to ${TARGET_ENV}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Image:** \`${IMAGE_REF}\`" >> "$GITHUB_STEP_SUMMARY"
+
+  # ============================================================================
+  # Stage 5: Promote to PROD (v* release tags or manual approval gate)
+  # ============================================================================
+  deploy-prod:
+    name: Release to Production
+    needs: [build-and-scan, deploy-test]
+    if: >-
+      inputs.enable_deploy &&
+      github.event_name != 'pull_request' &&
+      needs.build-and-scan.outputs.promote_prod == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ inputs.prod_environment }}
+      url: ${{ vars.APP_URL }}
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Deploy immutable image to Production over SSH
+        shell: bash
+        env:
+          TARGET_ENV: ${{ inputs.prod_environment }}
+          IMAGE_REF: ${{ needs.build-and-scan.outputs.image_ref }}
+          APP_VERSION: ${{ needs.build-and-scan.outputs.app_version }}
+          REGISTRY: ${{ inputs.registry }}
+          REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME || github.actor }}
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD || secrets.GITHUB_TOKEN }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST || vars.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER || vars.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || vars.DEPLOY_PORT || '22' }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH || vars.DEPLOY_PATH }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS || vars.SSH_KNOWN_HOSTS }}
+          COMPOSE_FILE: ${{ inputs.compose_file }}
+          SMOKE_TEST_BASE_URL: ${{ vars.SMOKE_TEST_BASE_URL || vars.APP_URL }}
+          HEALTHCHECK_PATH: ${{ inputs.healthcheck_path }}
+        run: |
+          if [ -z "$DEPLOY_HOST" ] || [ -z "$SSH_PRIVATE_KEY" ] || [ -z "$DEPLOY_PATH" ]; then
+            echo "### Production Deployment Skipped" >> "$GITHUB_STEP_SUMMARY"
+            echo "Configure \`DEPLOY_HOST\`, \`DEPLOY_USER\`, \`DEPLOY_PATH\`, and \`SSH_PRIVATE_KEY\` in the **${TARGET_ENV}** GitHub Environment to enable automated deployment." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          trap 'rm -f ~/.ssh/deploy_key' EXIT
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+
+          if [ -n "$SSH_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+            STRICT_OPTS="-o StrictHostKeyChecking=yes"
+          else
+            STRICT_OPTS="-o StrictHostKeyChecking=accept-new"
+          fi
+
+          SSH_OPTS="-i ~/.ssh/deploy_key -p ${DEPLOY_PORT} ${STRICT_OPTS} -o BatchMode=yes"
+          REMOTE="${DEPLOY_USER}@${DEPLOY_HOST}"
+
+          ssh $SSH_OPTS "$REMOTE" "mkdir -p '${DEPLOY_PATH}'"
+          scp -i ~/.ssh/deploy_key -P "${DEPLOY_PORT}" $STRICT_OPTS "$COMPOSE_FILE" "${REMOTE}:${DEPLOY_PATH}/compose.yml"
+
+          printf '%s' "$REGISTRY_PASSWORD" | ssh $SSH_OPTS "$REMOTE" \
+            "docker login '${REGISTRY}' -u '${REGISTRY_USERNAME}' --password-stdin"
+
+          if [ -f "deploy/deploy.sh" ]; then
+            scp -i ~/.ssh/deploy_key -P "${DEPLOY_PORT}" $STRICT_OPTS "deploy/deploy.sh" "${REMOTE}:${DEPLOY_PATH}/deploy.sh"
+            ssh $SSH_OPTS "$REMOTE" \
+              "chmod +x '${DEPLOY_PATH}/deploy.sh' && APP_ENV='${TARGET_ENV}' APP_VERSION='${APP_VERSION}' IMAGE_REF='${IMAGE_REF}' DEPLOY_PATH='${DEPLOY_PATH}' '${DEPLOY_PATH}/deploy.sh'"
+          else
+            ssh $SSH_OPTS "$REMOTE" \
+              "cd '${DEPLOY_PATH}' && IMAGE_REF='${IMAGE_REF}' APP_ENV='${TARGET_ENV}' APP_VERSION='${APP_VERSION}' docker compose pull && IMAGE_REF='${IMAGE_REF}' APP_ENV='${TARGET_ENV}' APP_VERSION='${APP_VERSION}' docker compose up -d --remove-orphans --wait --wait-timeout 60"
+          fi
+
+          if [ -n "$SMOKE_TEST_BASE_URL" ]; then
+            URL="${SMOKE_TEST_BASE_URL%/}${HEALTHCHECK_PATH}"
+            echo "Running smoke test against ${URL}..."
+            curl --fail --silent --show-error --retry 5 --retry-delay 3 "$URL"
+          fi
+
+          echo "### Released to ${TARGET_ENV}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Image:** \`${IMAGE_REF}\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish GitHub Release notes for version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+          IMAGE_REF: ${{ needs.build-and-scan.outputs.image_ref }}
+        run: |
+          if ! gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release create "$TAG_NAME" \
+              --generate-notes \
+              --notes "Container image (immutable digest): \`${IMAGE_REF}\`"
+          fi

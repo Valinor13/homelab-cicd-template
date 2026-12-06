@@ -1,0 +1,3 @@
+# Add temporary, justified CVE waivers here only when no upstream fix exists.
+# Format:
+# CVE-YYYY-NNNNN exp:YYYY-MM-DD  # Reason & tracking link

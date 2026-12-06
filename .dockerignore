@@ -1,0 +1,17 @@
+.git
+.github
+.gitignore
+.env
+.env.*
+!.env.example
+__pycache__
+*.pyc
+*.pyo
+.pytest_cache
+data/
+volumes/
+deploy/
+scripts/
+README.md
+AGENTS.md
+compose*.yml
