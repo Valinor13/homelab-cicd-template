@@ -59,6 +59,7 @@ jobs:
           }
         ]
       compose_file: "examples/multi-image/compose.yml"
+      ci_env_file: "examples/multi-image/ci.env"
       deploy_files: "examples/multi-image/edge/nginx.conf"
       trivy_severity: "HIGH,CRITICAL"
       trivy_ignore_unfixed: true

@@ -114,7 +114,7 @@ on:
         required: false
         default: true
       dast_port:
-        description: "Container HTTP port exposed for ephemeral OWASP ZAP DAST scanning"
+        description: "Container HTTP port exposed for ephemeral OWASP ZAP DAST scanning. In multi-image mode (images set) it is the host port of the stack's front door."
         type: string
         required: false
         default: "8080"
@@ -148,6 +148,21 @@ on:
         type: string
         required: false
         default: ""
+      ci_env_file:
+        description: "Optional repo-relative env file passed as --env-file to every docker compose call in CI (compose validation and multi-image DAST), for non-secret dummy values that the compose file requires, such as ${VAR:?}. Default empty = no env file."
+        type: string
+        required: false
+        default: ""
+      deploy_wait_timeout:
+        description: "Seconds the deploy waits for services to become healthy (WAIT_TIMEOUT for deploy/deploy.sh, --wait-timeout for compose). Positive integer. Default 60."
+        type: string
+        required: false
+        default: "60"
+      dast_wait_timeout:
+        description: "Seconds to wait for the DAST target to become ready (compose --wait-timeout in multi-image mode, and the readiness poll in both modes). Positive integer. Default 180."
+        type: string
+        required: false
+        default: "180"
     secrets:
       REGISTRY_USERNAME:
         description: "Registry username (optional when using ghcr.io with default GITHUB_TOKEN)"
@@ -203,6 +218,9 @@ jobs:
           INPUT_PLATFORMS: ${{ inputs.platforms }}
           INPUT_TEST_TARGET: ${{ inputs.dockerfile_test_target }}
           INPUT_TARGET_ENV: ${{ inputs.target_environment }}
+          INPUT_CI_ENV_FILE: ${{ inputs.ci_env_file }}
+          INPUT_DEPLOY_WAIT_TIMEOUT: ${{ inputs.deploy_wait_timeout }}
+          INPUT_DAST_WAIT_TIMEOUT: ${{ inputs.dast_wait_timeout }}
           GITHUB_REPO: ${{ github.repository }}
           GITHUB_EVENT: ${{ github.event_name }}
           GITHUB_REF_NAME: ${{ github.ref_name }}
@@ -213,6 +231,23 @@ jobs:
             echo "::error::$1"
             exit 1
           }
+
+          for TIMEOUT_INPUT in deploy_wait_timeout:"$INPUT_DEPLOY_WAIT_TIMEOUT" dast_wait_timeout:"$INPUT_DAST_WAIT_TIMEOUT"; do
+            [[ "${TIMEOUT_INPUT#*:}" =~ ^[1-9][0-9]*$ ]] || fail "Input '${TIMEOUT_INPUT%%:*}' must be a positive integer number of seconds, got: '${TIMEOUT_INPUT#*:}'"
+          done
+
+          if [ -n "$INPUT_CI_ENV_FILE" ]; then
+            case "$INPUT_CI_ENV_FILE" in
+              /*)
+                fail "Input 'ci_env_file' must be a relative path, got: '${INPUT_CI_ENV_FILE}'"
+                ;;
+            esac
+            case "/${INPUT_CI_ENV_FILE}/" in
+              */../*)
+                fail "Input 'ci_env_file' must not contain '..' segments, got: '${INPUT_CI_ENV_FILE}'"
+                ;;
+            esac
+          fi
 
           SHORT_SHA="${GITHUB_SHA_SHORT:0:7}"
 
@@ -273,7 +308,7 @@ jobs:
           else
             MULTI="true"
             ALLOWED_KEYS='["name","dockerfile","context","target","test_target","build_args","platforms","image"]'
-            NAME_PATTERN='^[a-z0-9][a-z0-9-]*\z'
+            NAME_PATTERN='^[a-z0-9]([a-z0-9-]*[a-z0-9])?\z'
 
             printf '%s' "$INPUT_IMAGES" | jq -e 'type == "array" and length >= 1' >/dev/null 2>&1 \
               || fail "Input 'images' must be a valid JSON array with at least one entry."
@@ -291,7 +326,12 @@ jobs:
               NAME="$(printf '%s' "$ENTRY" | jq -r '.name // ""')"
               [ -n "$NAME" ] || fail "images[${INDEX}] is missing the required key 'name'."
               printf '%s' "$ENTRY" | jq -e --arg pattern "$NAME_PATTERN" '.name | test($pattern)' >/dev/null \
-                || fail "images[${INDEX}] has invalid name '${NAME}': expected lowercase letters, digits and hyphens matching ${NAME_PATTERN}"
+                || fail "images[${INDEX}] has invalid name '${NAME}': expected lowercase letters, digits and hyphens, starting and ending with a letter or digit, matching ${NAME_PATTERN}"
+              IMAGE_PATH_INPUT="$(printf '%s' "$ENTRY" | jq -r '.image // ""')"
+              IMAGE_FIRST_SEGMENT="${IMAGE_PATH_INPUT%%/*}"
+              if [[ "$IMAGE_FIRST_SEGMENT" == *.* || "$IMAGE_FIRST_SEGMENT" == *:* || "$IMAGE_FIRST_SEGMENT" == "localhost" ]]; then
+                fail "images[${INDEX}] ('${NAME}') has image '${IMAGE_PATH_INPUT}': \`image\` is the repository path without the registry; set the \`registry\` input."
+              fi
             done
 
             DUPLICATE_NAMES="$(printf '%s' "$INPUT_IMAGES" | jq -r '[.[].name] | group_by(.) | map(select(length > 1) | .[0]) | join(", ")')"
@@ -314,6 +354,9 @@ jobs:
                  platforms: (.platforms | orelse($platforms)),
                  full_image: ($registry + "/" + ((.image | orelse($repo + "-" + $entry.name)) | ascii_downcase))
                })')"
+
+            DUPLICATE_IMAGES="$(printf '%s' "$MATRIX" | jq -r 'group_by(.full_image) | map(select(length > 1) | (map(.name) | join(", ")) + " all resolve to " + .[0].full_image) | join("; ")')"
+            [ -z "$DUPLICATE_IMAGES" ] || fail "images entries must resolve to distinct images (compared in lowercase); these images collide: ${DUPLICATE_IMAGES}"
           fi
 
           echo "Planned images (multi=${MULTI}): ${MATRIX}"
@@ -415,19 +458,94 @@ jobs:
           echo "::error::Semgrep SAST found High or Medium source code vulnerabilities. Review the logs or GitHub Security tab."
           exit 1
 
+      - name: Validate ci_env_file
+        if: inputs.ci_env_file != ''
+        shell: bash
+        env:
+          CI_ENV_FILE: ${{ inputs.ci_env_file }}
+        run: |
+          if [ ! -f "$CI_ENV_FILE" ]; then
+            echo "::error::ci_env_file '${CI_ENV_FILE}' does not exist in the repository."
+            exit 1
+          fi
+
+      - name: Validate deploy inputs
+        if: needs.plan.outputs.multi == 'true' || inputs.deploy_files != ''
+        shell: bash
+        env:
+          MULTI: ${{ needs.plan.outputs.multi }}
+          DEPLOY_FILES: ${{ inputs.deploy_files }}
+          COMPOSE_FILE: ${{ inputs.compose_file }}
+        run: |
+          if [ "$MULTI" = "true" ]; then
+            if [ ! -f "deploy/deploy.sh" ] || ! grep -q 'IMAGE_REFS_FILE' "deploy/deploy.sh"; then
+              echo "::error::Multi-image deploy needs deploy/deploy.sh from homelab-cicd-template v1.1.0 or later (supports IMAGE_REFS_FILE)"
+              exit 1
+            fi
+          fi
+
+          COMPOSE_DIR="$(dirname "$COMPOSE_FILE")"
+          COMPOSE_DIR="${COMPOSE_DIR#./}"
+          COMPOSE_FILE_NAME="$(basename "$COMPOSE_FILE")"
+          DEPLOY_FILE_PATHS=()
+          while IFS= read -r DEPLOY_FILE_LINE || [ -n "$DEPLOY_FILE_LINE" ]; do
+            DEPLOY_FILE="$(printf '%s' "$DEPLOY_FILE_LINE" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+            DEPLOY_FILE="${DEPLOY_FILE#./}"
+            if [ -z "$DEPLOY_FILE" ]; then
+              continue
+            fi
+            case "$DEPLOY_FILE" in
+              /*|*\'*)
+                echo "::error::deploy_files entry '${DEPLOY_FILE}' must be a relative path without quotes."
+                exit 1
+                ;;
+            esac
+            case "/${DEPLOY_FILE}/" in
+              */../*)
+                echo "::error::deploy_files entry '${DEPLOY_FILE}' must not contain '..' segments."
+                exit 1
+                ;;
+            esac
+            if [ ! -f "$DEPLOY_FILE" ]; then
+              echo "::error::deploy_files entry '${DEPLOY_FILE}' does not exist in the repository."
+              exit 1
+            fi
+            if [ "$COMPOSE_DIR" != "." ] && [[ "$DEPLOY_FILE" != "${COMPOSE_DIR}/"* ]]; then
+              echo "::error::deploy_files entry '${DEPLOY_FILE}' must be inside the compose file directory '${COMPOSE_DIR}'."
+              exit 1
+            fi
+            if [ "$COMPOSE_DIR" = "." ]; then
+              RELATIVE_PATH="$DEPLOY_FILE"
+            else
+              RELATIVE_PATH="${DEPLOY_FILE#"${COMPOSE_DIR}/"}"
+            fi
+            case "$RELATIVE_PATH" in
+              .env|.deployed-image|.image-refs|deploy.sh|compose.yml|"$COMPOSE_FILE_NAME")
+                echo "::error::deploy_files entry '${DEPLOY_FILE}' targets '${RELATIVE_PATH}', which the deploy manages itself (.env, .deployed-image, .image-refs, deploy.sh and the compose file); choose another path."
+                exit 1
+                ;;
+            esac
+            DEPLOY_FILE_PATHS+=("$DEPLOY_FILE")
+          done <<< "$DEPLOY_FILES"
+
       - name: Validate Docker Compose file
         if: inputs.compose_file != ''
         shell: bash
         env:
           COMPOSE_FILE_PATH: ${{ inputs.compose_file }}
+          CI_ENV_FILE: ${{ inputs.ci_env_file }}
           DAST_COMPOSE_FILE_PATH: ${{ inputs.dast_compose_file }}
           MATRIX_JSON: ${{ needs.plan.outputs.matrix }}
         run: |
           if [ -f "$COMPOSE_FILE_PATH" ]; then
-            while IFS= read -r PLACEHOLDER; do
-              export "${PLACEHOLDER}=validation/local:ci"
-            done < <(jq -r '.[].placeholder' <<<"$MATRIX_JSON")
-            COMPOSE_ARGS=(-f "$COMPOSE_FILE_PATH")
+            while read -r PLACEHOLDER IMAGE_NAME; do
+              export "${PLACEHOLDER}=validation/${IMAGE_NAME}:ci"
+            done < <(jq -r '.[] | "\(.placeholder) \(.name)"' <<<"$MATRIX_JSON")
+            COMPOSE_ARGS=()
+            if [ -n "$CI_ENV_FILE" ]; then
+              COMPOSE_ARGS+=(--env-file "$CI_ENV_FILE")
+            fi
+            COMPOSE_ARGS+=(-f "$COMPOSE_FILE_PATH")
             if [ -n "$DAST_COMPOSE_FILE_PATH" ]; then
               if [ ! -f "$DAST_COMPOSE_FILE_PATH" ]; then
                 echo "::error::dast_compose_file '${DAST_COMPOSE_FILE_PATH}' does not exist."
@@ -437,6 +555,13 @@ jobs:
             fi
             docker compose "${COMPOSE_ARGS[@]}" config -q
             echo "Docker Compose validation passed for: ${COMPOSE_ARGS[*]}"
+
+            CONFIG_IMAGES="$(docker compose "${COMPOSE_ARGS[@]}" --profile '*' config --images)"
+            while read -r PLACEHOLDER IMAGE_NAME; do
+              if ! grep -Fxq "validation/${IMAGE_NAME}:ci" <<<"$CONFIG_IMAGES"; then
+                echo "::warning::Placeholder ${PLACEHOLDER} (image '${IMAGE_NAME}') is never read by the compose file, so the deploy will not use the built image. Reference \${${PLACEHOLDER}} in an image: field, or ignore this if the image is build-only."
+              fi
+            done < <(jq -r '.[] | "\(.placeholder) \(.name)"' <<<"$MATRIX_JSON")
           else
             echo "No compose file found at '$COMPOSE_FILE_PATH'; skipping compose validation."
           fi
@@ -585,6 +710,8 @@ jobs:
           MATRIX_JSON: ${{ needs.plan.outputs.matrix }}
           COMPOSE_FILE: ${{ inputs.compose_file }}
           DAST_COMPOSE_FILE: ${{ inputs.dast_compose_file }}
+          CI_ENV_FILE: ${{ inputs.ci_env_file }}
+          DAST_WAIT_TIMEOUT: ${{ inputs.dast_wait_timeout }}
           DAST_URL: ${{ inputs.dast_url }}
           DAST_PORT: ${{ inputs.dast_port }}
           HEALTHCHECK_PATH: ${{ inputs.healthcheck_path }}
@@ -594,7 +721,16 @@ jobs:
           mkdir -p zap-reports
           chmod 777 zap-reports
 
-          COMPOSE_ARGS=(-f "$COMPOSE_FILE")
+          if [ "$MULTI" = "true" ] && { [ -z "$COMPOSE_FILE" ] || [ ! -f "$COMPOSE_FILE" ]; }; then
+            echo "::error::Multi-image DAST boots the stack from compose_file; set it or set enable_dast: false"
+            exit 1
+          fi
+
+          COMPOSE_ARGS=()
+          if [ -n "$CI_ENV_FILE" ]; then
+            COMPOSE_ARGS+=(--env-file "$CI_ENV_FILE")
+          fi
+          COMPOSE_ARGS+=(-f "$COMPOSE_FILE")
           if [ -n "$DAST_COMPOSE_FILE" ]; then
             COMPOSE_ARGS+=(-f "$DAST_COMPOSE_FILE")
           fi
@@ -621,7 +757,7 @@ jobs:
             while read -r PLACEHOLDER IMAGE_NAME; do
               export "${PLACEHOLDER}=local-scan/${IMAGE_NAME}:ci"
             done < <(jq -r '.[] | "\(.placeholder) \(.name)"' <<<"$MATRIX_JSON")
-            compose_dast up -d --wait --wait-timeout 180
+            compose_dast up -d --wait --wait-timeout "$DAST_WAIT_TIMEOUT"
           else
             DAST_TARGET="http://127.0.0.1:${DAST_PORT}"
             docker run -d --name dast-target \
@@ -634,12 +770,12 @@ jobs:
           fi
 
           echo "Waiting for health at ${DAST_TARGET%/}${HEALTHCHECK_PATH}..."
-          for i in $(seq 1 30); do
+          for i in $(seq 1 "$DAST_WAIT_TIMEOUT"); do
             if curl -fsS "${DAST_TARGET%/}${HEALTHCHECK_PATH}" >/dev/null 2>&1; then
               echo "Target is ready for DAST scan."
               break
             fi
-            if [ "$i" -eq 30 ]; then
+            if [ "$i" -eq "$DAST_WAIT_TIMEOUT" ]; then
               echo "::error::Target did not become ready for DAST scan."
               if [ "$MULTI" != "true" ]; then
                 docker logs dast-target || true
@@ -976,6 +1112,7 @@ jobs:
           APP_VERSION: ${{ needs.plan.outputs.app_version }}
           MULTI: ${{ needs.plan.outputs.multi }}
           DEPLOY_FILES: ${{ inputs.deploy_files }}
+          DEPLOY_WAIT_TIMEOUT: ${{ inputs.deploy_wait_timeout }}
           REGISTRY: ${{ inputs.registry }}
           REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME || github.actor }}
           REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD || github.token }}
@@ -997,13 +1134,14 @@ jobs:
 
           if [ "$MULTI" = "true" ]; then
             if [ ! -f "deploy/deploy.sh" ] || ! grep -q 'IMAGE_REFS_FILE' "deploy/deploy.sh"; then
-              echo "::error::Multi-image deploy needs deploy/deploy.sh from homelab-cicd-template v1.1.0 or later"
+              echo "::error::Multi-image deploy needs deploy/deploy.sh from homelab-cicd-template v1.1.0 or later (supports IMAGE_REFS_FILE)"
               exit 1
             fi
           fi
 
           COMPOSE_DIR="$(dirname "$COMPOSE_FILE")"
           COMPOSE_DIR="${COMPOSE_DIR#./}"
+          COMPOSE_FILE_NAME="$(basename "$COMPOSE_FILE")"
           DEPLOY_FILE_PATHS=()
           while IFS= read -r DEPLOY_FILE_LINE || [ -n "$DEPLOY_FILE_LINE" ]; do
             DEPLOY_FILE="$(printf '%s' "$DEPLOY_FILE_LINE" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
@@ -1031,8 +1169,35 @@ jobs:
               echo "::error::deploy_files entry '${DEPLOY_FILE}' must be inside the compose file directory '${COMPOSE_DIR}'."
               exit 1
             fi
+            if [ "$COMPOSE_DIR" = "." ]; then
+              RELATIVE_PATH="$DEPLOY_FILE"
+            else
+              RELATIVE_PATH="${DEPLOY_FILE#"${COMPOSE_DIR}/"}"
+            fi
+            case "$RELATIVE_PATH" in
+              .env|.deployed-image|.image-refs|deploy.sh|compose.yml|"$COMPOSE_FILE_NAME")
+                echo "::error::deploy_files entry '${DEPLOY_FILE}' targets '${RELATIVE_PATH}', which the deploy manages itself (.env, .deployed-image, .image-refs, deploy.sh and the compose file); choose another path."
+                exit 1
+                ;;
+            esac
             DEPLOY_FILE_PATHS+=("$DEPLOY_FILE")
           done <<< "$DEPLOY_FILES"
+
+          DEPLOY_FILES_SHA=""
+          if [ "${#DEPLOY_FILE_PATHS[@]}" -gt 0 ]; then
+            DEPLOY_FILES_SHA="$(
+              for DEPLOY_FILE in "${DEPLOY_FILE_PATHS[@]}"; do
+                if [ "$COMPOSE_DIR" = "." ]; then
+                  RELATIVE_PATH="$DEPLOY_FILE"
+                else
+                  RELATIVE_PATH="${DEPLOY_FILE#"${COMPOSE_DIR}/"}"
+                fi
+                printf '%s\t%s\n' "$RELATIVE_PATH" "$DEPLOY_FILE"
+              done | LC_ALL=C sort | while IFS=$'\t' read -r RELATIVE_PATH DEPLOY_FILE; do
+                printf '%s\0%s\n' "$RELATIVE_PATH" "$(sha256sum "$DEPLOY_FILE" | cut -d ' ' -f 1)"
+              done | sha256sum | cut -d ' ' -f 1
+            )"
+          fi
 
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
           trap 'rm -f ~/.ssh/deploy_key' EXIT
@@ -1072,10 +1237,10 @@ jobs:
           if [ -f "deploy/deploy.sh" ]; then
             scp -i ~/.ssh/deploy_key -P "${DEPLOY_PORT}" $STRICT_OPTS "deploy/deploy.sh" "${REMOTE}:${DEPLOY_PATH}/deploy.sh"
             ssh $SSH_OPTS "$REMOTE" \
-              "chmod +x '${DEPLOY_PATH}/deploy.sh' && APP_ENV='${TARGET_ENV}' APP_VERSION='${APP_VERSION}' IMAGE_REFS_FILE='${DEPLOY_PATH}/.image-refs' IMAGE_REF='${IMAGE_REF}' DEPLOY_PATH='${DEPLOY_PATH}' '${DEPLOY_PATH}/deploy.sh'"
+              "chmod +x '${DEPLOY_PATH}/deploy.sh' && APP_ENV='${TARGET_ENV}' APP_VERSION='${APP_VERSION}' IMAGE_REFS_FILE='${DEPLOY_PATH}/.image-refs' IMAGE_REF='${IMAGE_REF}' DEPLOY_FILES_SHA='${DEPLOY_FILES_SHA}' WAIT_TIMEOUT='${DEPLOY_WAIT_TIMEOUT}' DEPLOY_PATH='${DEPLOY_PATH}' '${DEPLOY_PATH}/deploy.sh'"
           else
             ssh $SSH_OPTS "$REMOTE" \
-              "cd '${DEPLOY_PATH}' && IMAGE_REF='${IMAGE_REF}' APP_ENV='${TARGET_ENV}' APP_VERSION='${APP_VERSION}' docker compose pull && IMAGE_REF='${IMAGE_REF}' APP_ENV='${TARGET_ENV}' APP_VERSION='${APP_VERSION}' docker compose up -d --remove-orphans --wait --wait-timeout 60"
+              "cd '${DEPLOY_PATH}' && IMAGE_REF='${IMAGE_REF}' APP_ENV='${TARGET_ENV}' APP_VERSION='${APP_VERSION}' DEPLOY_FILES_SHA='${DEPLOY_FILES_SHA}' docker compose pull && IMAGE_REF='${IMAGE_REF}' APP_ENV='${TARGET_ENV}' APP_VERSION='${APP_VERSION}' DEPLOY_FILES_SHA='${DEPLOY_FILES_SHA}' docker compose up -d --remove-orphans --wait --wait-timeout ${DEPLOY_WAIT_TIMEOUT}"
           fi
 
           if [ -n "$SMOKE_TEST_BASE_URL" ]; then
@@ -1126,6 +1291,7 @@ jobs:
           APP_VERSION: ${{ needs.plan.outputs.app_version }}
           MULTI: ${{ needs.plan.outputs.multi }}
           DEPLOY_FILES: ${{ inputs.deploy_files }}
+          DEPLOY_WAIT_TIMEOUT: ${{ inputs.deploy_wait_timeout }}
           REGISTRY: ${{ inputs.registry }}
           REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME || github.actor }}
           REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD || github.token }}
@@ -1147,13 +1313,14 @@ jobs:
 
           if [ "$MULTI" = "true" ]; then
             if [ ! -f "deploy/deploy.sh" ] || ! grep -q 'IMAGE_REFS_FILE' "deploy/deploy.sh"; then
-              echo "::error::Multi-image deploy needs deploy/deploy.sh from homelab-cicd-template v1.1.0 or later"
+              echo "::error::Multi-image deploy needs deploy/deploy.sh from homelab-cicd-template v1.1.0 or later (supports IMAGE_REFS_FILE)"
               exit 1
             fi
           fi
 
           COMPOSE_DIR="$(dirname "$COMPOSE_FILE")"
           COMPOSE_DIR="${COMPOSE_DIR#./}"
+          COMPOSE_FILE_NAME="$(basename "$COMPOSE_FILE")"
           DEPLOY_FILE_PATHS=()
           while IFS= read -r DEPLOY_FILE_LINE || [ -n "$DEPLOY_FILE_LINE" ]; do
             DEPLOY_FILE="$(printf '%s' "$DEPLOY_FILE_LINE" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
@@ -1181,8 +1348,35 @@ jobs:
               echo "::error::deploy_files entry '${DEPLOY_FILE}' must be inside the compose file directory '${COMPOSE_DIR}'."
               exit 1
             fi
+            if [ "$COMPOSE_DIR" = "." ]; then
+              RELATIVE_PATH="$DEPLOY_FILE"
+            else
+              RELATIVE_PATH="${DEPLOY_FILE#"${COMPOSE_DIR}/"}"
+            fi
+            case "$RELATIVE_PATH" in
+              .env|.deployed-image|.image-refs|deploy.sh|compose.yml|"$COMPOSE_FILE_NAME")
+                echo "::error::deploy_files entry '${DEPLOY_FILE}' targets '${RELATIVE_PATH}', which the deploy manages itself (.env, .deployed-image, .image-refs, deploy.sh and the compose file); choose another path."
+                exit 1
+                ;;
+            esac
             DEPLOY_FILE_PATHS+=("$DEPLOY_FILE")
           done <<< "$DEPLOY_FILES"
+
+          DEPLOY_FILES_SHA=""
+          if [ "${#DEPLOY_FILE_PATHS[@]}" -gt 0 ]; then
+            DEPLOY_FILES_SHA="$(
+              for DEPLOY_FILE in "${DEPLOY_FILE_PATHS[@]}"; do
+                if [ "$COMPOSE_DIR" = "." ]; then
+                  RELATIVE_PATH="$DEPLOY_FILE"
+                else
+                  RELATIVE_PATH="${DEPLOY_FILE#"${COMPOSE_DIR}/"}"
+                fi
+                printf '%s\t%s\n' "$RELATIVE_PATH" "$DEPLOY_FILE"
+              done | LC_ALL=C sort | while IFS=$'\t' read -r RELATIVE_PATH DEPLOY_FILE; do
+                printf '%s\0%s\n' "$RELATIVE_PATH" "$(sha256sum "$DEPLOY_FILE" | cut -d ' ' -f 1)"
+              done | sha256sum | cut -d ' ' -f 1
+            )"
+          fi
 
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
           trap 'rm -f ~/.ssh/deploy_key' EXIT
@@ -1222,10 +1416,10 @@ jobs:
           if [ -f "deploy/deploy.sh" ]; then
             scp -i ~/.ssh/deploy_key -P "${DEPLOY_PORT}" $STRICT_OPTS "deploy/deploy.sh" "${REMOTE}:${DEPLOY_PATH}/deploy.sh"
             ssh $SSH_OPTS "$REMOTE" \
-              "chmod +x '${DEPLOY_PATH}/deploy.sh' && APP_ENV='${TARGET_ENV}' APP_VERSION='${APP_VERSION}' IMAGE_REFS_FILE='${DEPLOY_PATH}/.image-refs' IMAGE_REF='${IMAGE_REF}' DEPLOY_PATH='${DEPLOY_PATH}' '${DEPLOY_PATH}/deploy.sh'"
+              "chmod +x '${DEPLOY_PATH}/deploy.sh' && APP_ENV='${TARGET_ENV}' APP_VERSION='${APP_VERSION}' IMAGE_REFS_FILE='${DEPLOY_PATH}/.image-refs' IMAGE_REF='${IMAGE_REF}' DEPLOY_FILES_SHA='${DEPLOY_FILES_SHA}' WAIT_TIMEOUT='${DEPLOY_WAIT_TIMEOUT}' DEPLOY_PATH='${DEPLOY_PATH}' '${DEPLOY_PATH}/deploy.sh'"
           else
             ssh $SSH_OPTS "$REMOTE" \
-              "cd '${DEPLOY_PATH}' && IMAGE_REF='${IMAGE_REF}' APP_ENV='${TARGET_ENV}' APP_VERSION='${APP_VERSION}' docker compose pull && IMAGE_REF='${IMAGE_REF}' APP_ENV='${TARGET_ENV}' APP_VERSION='${APP_VERSION}' docker compose up -d --remove-orphans --wait --wait-timeout 60"
+              "cd '${DEPLOY_PATH}' && IMAGE_REF='${IMAGE_REF}' APP_ENV='${TARGET_ENV}' APP_VERSION='${APP_VERSION}' DEPLOY_FILES_SHA='${DEPLOY_FILES_SHA}' docker compose pull && IMAGE_REF='${IMAGE_REF}' APP_ENV='${TARGET_ENV}' APP_VERSION='${APP_VERSION}' DEPLOY_FILES_SHA='${DEPLOY_FILES_SHA}' docker compose up -d --remove-orphans --wait --wait-timeout ${DEPLOY_WAIT_TIMEOUT}"
           fi
 
           if [ -n "$SMOKE_TEST_BASE_URL" ]; then
@@ -1413,6 +1607,7 @@ jobs:
           APP_VERSION: ${{ needs.plan.outputs.app_version }}
           MULTI: ${{ needs.plan.outputs.multi }}
           DEPLOY_FILES: ${{ inputs.deploy_files }}
+          DEPLOY_WAIT_TIMEOUT: ${{ inputs.deploy_wait_timeout }}
           REGISTRY: ${{ inputs.registry }}
           REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME || github.actor }}
           REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD || github.token }}
@@ -1434,13 +1629,14 @@ jobs:
 
           if [ "$MULTI" = "true" ]; then
             if [ ! -f "deploy/deploy.sh" ] || ! grep -q 'IMAGE_REFS_FILE' "deploy/deploy.sh"; then
-              echo "::error::Multi-image deploy needs deploy/deploy.sh from homelab-cicd-template v1.1.0 or later"
+              echo "::error::Multi-image deploy needs deploy/deploy.sh from homelab-cicd-template v1.1.0 or later (supports IMAGE_REFS_FILE)"
               exit 1
             fi
           fi
 
           COMPOSE_DIR="$(dirname "$COMPOSE_FILE")"
           COMPOSE_DIR="${COMPOSE_DIR#./}"
+          COMPOSE_FILE_NAME="$(basename "$COMPOSE_FILE")"
           DEPLOY_FILE_PATHS=()
           while IFS= read -r DEPLOY_FILE_LINE || [ -n "$DEPLOY_FILE_LINE" ]; do
             DEPLOY_FILE="$(printf '%s' "$DEPLOY_FILE_LINE" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
@@ -1468,8 +1664,35 @@ jobs:
               echo "::error::deploy_files entry '${DEPLOY_FILE}' must be inside the compose file directory '${COMPOSE_DIR}'."
               exit 1
             fi
+            if [ "$COMPOSE_DIR" = "." ]; then
+              RELATIVE_PATH="$DEPLOY_FILE"
+            else
+              RELATIVE_PATH="${DEPLOY_FILE#"${COMPOSE_DIR}/"}"
+            fi
+            case "$RELATIVE_PATH" in
+              .env|.deployed-image|.image-refs|deploy.sh|compose.yml|"$COMPOSE_FILE_NAME")
+                echo "::error::deploy_files entry '${DEPLOY_FILE}' targets '${RELATIVE_PATH}', which the deploy manages itself (.env, .deployed-image, .image-refs, deploy.sh and the compose file); choose another path."
+                exit 1
+                ;;
+            esac
             DEPLOY_FILE_PATHS+=("$DEPLOY_FILE")
           done <<< "$DEPLOY_FILES"
+
+          DEPLOY_FILES_SHA=""
+          if [ "${#DEPLOY_FILE_PATHS[@]}" -gt 0 ]; then
+            DEPLOY_FILES_SHA="$(
+              for DEPLOY_FILE in "${DEPLOY_FILE_PATHS[@]}"; do
+                if [ "$COMPOSE_DIR" = "." ]; then
+                  RELATIVE_PATH="$DEPLOY_FILE"
+                else
+                  RELATIVE_PATH="${DEPLOY_FILE#"${COMPOSE_DIR}/"}"
+                fi
+                printf '%s\t%s\n' "$RELATIVE_PATH" "$DEPLOY_FILE"
+              done | LC_ALL=C sort | while IFS=$'\t' read -r RELATIVE_PATH DEPLOY_FILE; do
+                printf '%s\0%s\n' "$RELATIVE_PATH" "$(sha256sum "$DEPLOY_FILE" | cut -d ' ' -f 1)"
+              done | sha256sum | cut -d ' ' -f 1
+            )"
+          fi
 
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
           trap 'rm -f ~/.ssh/deploy_key' EXIT
@@ -1509,10 +1732,10 @@ jobs:
           if [ -f "deploy/deploy.sh" ]; then
             scp -i ~/.ssh/deploy_key -P "${DEPLOY_PORT}" $STRICT_OPTS "deploy/deploy.sh" "${REMOTE}:${DEPLOY_PATH}/deploy.sh"
             ssh $SSH_OPTS "$REMOTE" \
-              "chmod +x '${DEPLOY_PATH}/deploy.sh' && APP_ENV='${TARGET_ENV}' APP_VERSION='${APP_VERSION}' IMAGE_REFS_FILE='${DEPLOY_PATH}/.image-refs' IMAGE_REF='${IMAGE_REF}' DEPLOY_PATH='${DEPLOY_PATH}' '${DEPLOY_PATH}/deploy.sh'"
+              "chmod +x '${DEPLOY_PATH}/deploy.sh' && APP_ENV='${TARGET_ENV}' APP_VERSION='${APP_VERSION}' IMAGE_REFS_FILE='${DEPLOY_PATH}/.image-refs' IMAGE_REF='${IMAGE_REF}' DEPLOY_FILES_SHA='${DEPLOY_FILES_SHA}' WAIT_TIMEOUT='${DEPLOY_WAIT_TIMEOUT}' DEPLOY_PATH='${DEPLOY_PATH}' '${DEPLOY_PATH}/deploy.sh'"
           else
             ssh $SSH_OPTS "$REMOTE" \
-              "cd '${DEPLOY_PATH}' && IMAGE_REF='${IMAGE_REF}' APP_ENV='${TARGET_ENV}' APP_VERSION='${APP_VERSION}' docker compose pull && IMAGE_REF='${IMAGE_REF}' APP_ENV='${TARGET_ENV}' APP_VERSION='${APP_VERSION}' docker compose up -d --remove-orphans --wait --wait-timeout 60"
+              "cd '${DEPLOY_PATH}' && IMAGE_REF='${IMAGE_REF}' APP_ENV='${TARGET_ENV}' APP_VERSION='${APP_VERSION}' DEPLOY_FILES_SHA='${DEPLOY_FILES_SHA}' docker compose pull && IMAGE_REF='${IMAGE_REF}' APP_ENV='${TARGET_ENV}' APP_VERSION='${APP_VERSION}' DEPLOY_FILES_SHA='${DEPLOY_FILES_SHA}' docker compose up -d --remove-orphans --wait --wait-timeout ${DEPLOY_WAIT_TIMEOUT}"
           fi
 
           if [ -n "$SMOKE_TEST_BASE_URL" ]; then
