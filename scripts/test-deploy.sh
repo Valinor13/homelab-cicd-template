@@ -15,6 +15,8 @@ DOCKER_LOG=""
 FAIL_UPS_FILE=""
 DOCKER_ENV_LOG=""
 EXIT_CODE=0
+RUN_PATH=""
+FLOCK_LOG=""
 
 new_case() {
   CASE_DIR="$(mktemp -d)"
@@ -23,6 +25,8 @@ new_case() {
   DOCKER_LOG="${CASE_DIR}/docker.log"
   FAIL_UPS_FILE="${CASE_DIR}/fail-ups"
   DOCKER_ENV_LOG="${CASE_DIR}/docker-env.log"
+  FLOCK_LOG="${CASE_DIR}/flock.log"
+  RUN_PATH="${FAKE_BIN}:${PATH}"
   mkdir -p "${DEPLOY_DIR}" "${FAKE_BIN}"
   : > "${DOCKER_LOG}"
   : > "${DOCKER_ENV_LOG}"
@@ -30,6 +34,11 @@ new_case() {
   cat > "${FAKE_BIN}/docker" <<'FAKE'
 #!/usr/bin/env bash
 echo "$*" >> "${FAKE_DOCKER_LOG}"
+if [ "${1:-}" = "ps" ]; then
+  # The project-label lookup: one line per container started from the deploy directory.
+  [ -n "${FAKE_PS_PROJECT:-}" ] && echo "${FAKE_PS_PROJECT}"
+  exit 0
+fi
 if [ "${1:-}" = "compose" ] && [ "${2:-}" = "up" ]; then
   # Record the IMAGE_REF* variables docker itself inherits: compose prefers them over .env.
   { echo "up"; env | grep '^IMAGE_REF' || true; } >> "${FAKE_DOCKER_ENV_LOG}"
@@ -42,6 +51,25 @@ fi
 exit 0
 FAKE
   chmod +x "${FAKE_BIN}/docker"
+  cat > "${FAKE_BIN}/flock" <<'FAKE'
+#!/usr/bin/env bash
+echo "$*" >> "${FAKE_FLOCK_LOG}"
+[ "${FAKE_FLOCK_FAIL:-0}" = 1 ] && exit 1
+exit 0
+FAKE
+  chmod +x "${FAKE_BIN}/flock"
+}
+
+# remove_flock_from_path: PATH for the next runs holds only the tools deploy.sh needs, with no flock.
+remove_flock_from_path() {
+  local tool tool_path
+  mkdir -p "${CASE_DIR}/noflock-bin"
+  for tool in bash env grep sed tr basename sort rm touch tail cat dirname; do
+    tool_path="$(command -v "${tool}")"
+    ln -s "${tool_path}" "${CASE_DIR}/noflock-bin/${tool}"
+  done
+  ln -s "${FAKE_BIN}/docker" "${CASE_DIR}/noflock-bin/docker"
+  RUN_PATH="${CASE_DIR}/noflock-bin"
 }
 
 # fail_next_ups N: the next N `compose up` calls fail.
@@ -50,8 +78,8 @@ fail_next_ups() { echo "$1" > "${FAIL_UPS_FILE}"; }
 # run_deploy [VAR=value ...]: runs deploy.sh with a clean ref environment plus the given vars.
 run_deploy() {
   EXIT_CODE=0
-  env -u IMAGE_REF -u IMAGE_REFS_FILE -u DEPLOY_FILES_SHA \
-    PATH="${FAKE_BIN}:${PATH}" FAKE_DOCKER_LOG="${DOCKER_LOG}" FAKE_DOCKER_ENV_LOG="${DOCKER_ENV_LOG}" FAKE_FAIL_UPS_FILE="${FAIL_UPS_FILE}" \
+  env -u IMAGE_REF -u IMAGE_REFS_FILE -u DEPLOY_FILES_SHA -u LOCK_TIMEOUT \
+    PATH="${RUN_PATH}" FAKE_FLOCK_LOG="${FLOCK_LOG}" FAKE_DOCKER_LOG="${DOCKER_LOG}" FAKE_DOCKER_ENV_LOG="${DOCKER_ENV_LOG}" FAKE_FAIL_UPS_FILE="${FAIL_UPS_FILE}" \
     DEPLOY_PATH="${DEPLOY_DIR}" WAIT_TIMEOUT=5 "$@" \
     bash "${DEPLOY_SCRIPT}" > "${CASE_DIR}/out.log" 2>&1 || EXIT_CODE=$?
 }
@@ -358,6 +386,97 @@ printf 'reg/app@sha256:old\n' > "${DEPLOY_DIR}/.deployed-image"
 run_deploy IMAGE_REF=reg/app@sha256:bbb APP_ENV=prod
 expect "existing deployment with name: gets no NOTICE" [ -z "$(grep 'NOTICE' "${CASE_DIR}/out.log" || true)" ]
 finish_case "24 compose file name: respected"
+
+# 25
+for bad_input in 'APP_VERSION=1.0|x' 'APP_VERSION=a&b' 'APP_ENV=a b' 'APP_ENV=a/b' 'LOCK_TIMEOUT=0' 'LOCK_TIMEOUT=-5' 'LOCK_TIMEOUT=abc'; do
+  begin_case
+  run_deploy IMAGE_REF=reg/app@sha256:aaa "${bad_input}"
+  expect "exit 2" [ "${EXIT_CODE}" -eq 2 ]
+  expect "error names the variable" grep -q "ERROR: ${bad_input%%=*} must match" "${CASE_DIR}/out.log"
+  expect ".env absent" [ ! -e "${DEPLOY_DIR}/.env" ]
+  expect "docker never called" [ ! -s "${DOCKER_LOG}" ]
+  expect "lock never taken" [ ! -e "${DEPLOY_DIR}/.deploy.lock" ]
+  finish_case "25 unsafe input rejected: ${bad_input}"
+done
+
+begin_case
+run_deploy IMAGE_REF=reg/app@sha256:aaa APP_VERSION=v1.2.3+build.4
+expect "exit 0" [ "${EXIT_CODE}" -eq 0 ]
+has_line "${DEPLOY_DIR}/.env" "APP_VERSION=v1.2.3+build.4"; check ".env has APP_VERSION" $?
+finish_case "25 APP_VERSION with plus accepted"
+
+# 26
+begin_case
+run_deploy IMAGE_REF=reg/app@sha256:aaa
+expect "exit 0" [ "${EXIT_CODE}" -eq 0 ]
+expect "lock taken with the default timeout" [ "$(cat "${FLOCK_LOG}")" = "-w 300 9" ]
+expect "lock file kept" [ -e "${DEPLOY_DIR}/.deploy.lock" ]
+run_deploy IMAGE_REF=reg/app@sha256:aaa LOCK_TIMEOUT=7
+expect "custom timeout used" grep -qx -- '-w 7 9' "${FLOCK_LOG}"
+finish_case "26 deploy lock taken"
+
+begin_case
+run_deploy IMAGE_REF=reg/app@sha256:aaa FAKE_FLOCK_FAIL=1 LOCK_TIMEOUT=3
+expect "exit 1" [ "${EXIT_CODE}" -eq 1 ]
+expect "error names the lock and wait" grep -q "ERROR: another deploy holds .*/.deploy.lock (waited 3s)" "${CASE_DIR}/out.log"
+expect "docker compose never called" [ ! -s "${DOCKER_LOG}" ]
+expect ".env absent" [ ! -e "${DEPLOY_DIR}/.env" ]
+finish_case "26 lock timeout exits 1"
+
+begin_case
+remove_flock_from_path
+run_deploy IMAGE_REF=reg/app@sha256:aaa
+expect "exit 0" [ "${EXIT_CODE}" -eq 0 ]
+expect "warning printed" grep -q 'WARNING: flock not found; deploying without a lock' "${CASE_DIR}/out.log"
+expect "up called" [ "$(up_count)" -eq 1 ]
+finish_case "26 flock absent warns and deploys"
+
+# 27
+begin_case
+run_deploy IMAGE_REF=reg/app@sha256:aaa APP_ENV=prod FAKE_PS_PROJECT=handmade
+expect "exit 0" [ "${EXIT_CODE}" -eq 0 ]
+expect ".env has no COMPOSE_PROJECT_NAME" [ -z "$(grep '^COMPOSE_PROJECT_NAME=' "${DEPLOY_DIR}/.env" || true)" ]
+expect "NOTICE names the label's project" grep -qF 'add COMPOSE_PROJECT_NAME=handmade to .env' "${CASE_DIR}/out.log"
+expect "NOTICE warns about volumes" grep -qF 'Renaming a project starts it with new, empty named volumes' "${CASE_DIR}/out.log"
+expect "lookup filtered on the working directory" grep -q '^ps -a --filter label=com.docker.compose.project.working_dir=' "${DOCKER_LOG}"
+finish_case "27 no state file but an existing container is not renamed"
+
+begin_case
+echo "reg/app@sha256:old" > "${DEPLOY_DIR}/.deployed-image"
+run_deploy IMAGE_REF=reg/app@sha256:new
+expect "NOTICE falls back to the directory name placeholder" grep -qF 'add COMPOSE_PROJECT_NAME=<directory name> to .env' "${CASE_DIR}/out.log"
+finish_case "27 state file without a container"
+
+# 28
+begin_case
+HIDDEN_DIR="${CASE_DIR}/.hidden-app"
+mkdir -p "${HIDDEN_DIR}"
+DEPLOY_DIR="${HIDDEN_DIR}"
+run_deploy IMAGE_REF=reg/app@sha256:aaa APP_ENV=dev
+expect "exit 0" [ "${EXIT_CODE}" -eq 0 ]
+has_line "${DEPLOY_DIR}/.env" "COMPOSE_PROJECT_NAME=hidden-app-dev"; check "leading dot stripped" $?
+finish_case "28 leading characters stripped from the project name"
+
+begin_case
+UNDERSCORE_DIR="${CASE_DIR}/___"
+mkdir -p "${UNDERSCORE_DIR}"
+DEPLOY_DIR="${UNDERSCORE_DIR}"
+run_deploy IMAGE_REF=reg/app@sha256:aaa APP_ENV=dev
+expect "exit 0" [ "${EXIT_CODE}" -eq 0 ]
+expect ".env has no COMPOSE_PROJECT_NAME" [ -z "$(grep '^COMPOSE_PROJECT_NAME=' "${DEPLOY_DIR}/.env" || true)" ]
+expect "NOTICE says it cannot derive" grep -qF 'NOTICE: cannot derive a compose project name from ___; set COMPOSE_PROJECT_NAME in .env' "${CASE_DIR}/out.log"
+finish_case "28 unusable directory name writes no key"
+
+# 29
+begin_case
+printf 'APP_VERSION=1.0.0\nIMAGE_REF=reg/app@sha256:old\n' > "${DEPLOY_DIR}/.env"
+echo "reg/app@sha256:old" > "${DEPLOY_DIR}/.deployed-image"
+fail_next_ups 1
+run_deploy IMAGE_REF=reg/app@sha256:new APP_VERSION=2.0.0
+expect "exit 1" [ "${EXIT_CODE}" -eq 1 ]
+expect "second up called" [ "$(up_count)" -eq 2 ]
+has_line "${DEPLOY_DIR}/.env" "APP_VERSION=1.0.0"; check ".env has the previous APP_VERSION" $?
+finish_case "29 failed deploy restores APP_VERSION"
 
 if [ "${FAILED_CASES}" -ne 0 ]; then
   echo "${FAILED_CASES} case(s) failed"

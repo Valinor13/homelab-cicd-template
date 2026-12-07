@@ -9,10 +9,15 @@ set -euo pipefail
 #   IMAGE_REF         A single image ref, treated as a set of one line: IMAGE_REF=<value>.
 #                     One of the two is required. If both are set, IMAGE_REFS_FILE wins.
 # Optional env vars: APP_ENV (default dev), APP_VERSION (default unknown), WAIT_TIMEOUT (default 60),
+#   LOCK_TIMEOUT      Seconds to wait for the deploy lock (default 300). Must match ^[1-9][0-9]*$.
 #   DEPLOY_FILES_SHA  Hash of the shipped deploy files. When non-empty it must match ^[0-9a-f]{64}$
 #                     (otherwise exit 2 before any change). When valid it is upserted into .env next
 #                     to APP_ENV and APP_VERSION so a manual `docker compose up` on the host sees the
 #                     same value. When empty or unset, .env is left untouched. It is NOT rolled back.
+#
+# APP_ENV must match ^[A-Za-z0-9._-]+$ and APP_VERSION must match ^[A-Za-z0-9._+-]+$ (both reach
+# `sed s|..|..|` in upsert_env, and both arrive on a single-quoted ssh command line). LOCK_TIMEOUT is
+# validated the same way. A mismatch exits 2 before any change, with docker never called.
 #
 # Every non-blank line of the set must match ^IMAGE_REF(_[A-Z0-9_]+)?=[A-Za-z0-9._/:@-]+$ and the
 # set must not be empty; otherwise the script exits 2 before touching .env or calling docker.
@@ -22,20 +27,31 @@ set -euo pipefail
 # can still read). A state file with a single non-blank line containing no "=" is read as
 # IMAGE_REF=<line>.
 #
+# Deploy lock: after cd, and before the state file is read, the script takes an exclusive flock on
+# ${DEPLOY_PATH}/.deploy.lock (fd 9) and waits up to LOCK_TIMEOUT seconds; on a timeout it exits 1.
+# The lock file is never deleted (deleting it races with the next locker). When flock is not
+# installed the script logs a WARNING and deploys without a lock.
+#
 # On success the whole new set is written to the state file. On failure every key of the
 # previous set is restored in .env and `up` runs again (keys only in the new set keep their new
-# value), the state file is left untouched, and the script exits 1.
+# value), the state file is left untouched, and the script exits 1. APP_VERSION is restored too,
+# when .env held one before this deploy. DEPLOY_FILES_SHA is not restored.
 #
 # The previous set is validated like the new one. If the state file is invalid, the script prints a
 # WARNING, ignores it, and deploys with rollback disabled (it never exits for this reason).
 #
 # Compose project name: compose ranks a COMPOSE_PROJECT_NAME in .env above the compose file's
 # top-level name:, and renaming a running project orphans its containers and collides on their
-# published ports. So the script sets COMPOSE_PROJECT_NAME only on a first deploy (no state file),
-# when .env has no COMPOSE_PROJECT_NAME= line and ${DEPLOY_PATH}/compose.yml has no top-level name:
-# line. The value is <basename of DEPLOY_PATH>-<APP_ENV>, lowercased, with every character outside
-# [a-z0-9_-] replaced by "-". When a state file exists and .env has no COMPOSE_PROJECT_NAME, the
-# script only logs a NOTICE: an existing deployment is never renamed.
+# published ports. So the script sets COMPOSE_PROJECT_NAME only on a first deploy, when .env has no
+# COMPOSE_PROJECT_NAME= line and ${DEPLOY_PATH}/compose.yml has no top-level name: line. A first
+# deploy means no state file AND no container labelled
+# com.docker.compose.project.working_dir=<DEPLOY_PATH> (compose's own record of the project
+# directory, so stacks started by hand count as existing). The value is <basename of DEPLOY_PATH>-<APP_ENV>,
+# lowercased, with every character outside [a-z0-9_-] replaced by "-" and leading characters outside
+# [a-z0-9] stripped from the basename part. When the basename leaves nothing, no key is written and a
+# NOTICE asks for COMPOSE_PROJECT_NAME in .env. For an existing deployment without a
+# COMPOSE_PROJECT_NAME the script only logs a NOTICE naming the project's current name (from that
+# container's com.docker.compose.project label): an existing deployment is never renamed.
 #
 # The script unsets IMAGE_REFS_FILE and every IMAGE_REF* variable from its own environment before
 # calling docker: compose gives shell variables precedence over .env, so a leaked IMAGE_REF* would
@@ -48,6 +64,23 @@ APP_ENV="${APP_ENV:-dev}"
 APP_VERSION="${APP_VERSION:-unknown}"
 WAIT_TIMEOUT="${WAIT_TIMEOUT:-60}"
 DEPLOY_FILES_SHA="${DEPLOY_FILES_SHA:-}"
+LOCK_TIMEOUT="${LOCK_TIMEOUT:-300}"
+
+APP_ENV_PATTERN='^[A-Za-z0-9._-]+$'
+APP_VERSION_PATTERN='^[A-Za-z0-9._+-]+$'
+LOCK_TIMEOUT_PATTERN='^[1-9][0-9]*$'
+
+# require_match <name> <value> <pattern>: exits 2 when the value does not match the pattern.
+require_match() {
+  if ! [[ "$2" =~ $3 ]]; then
+    echo "[deploy:${APP_ENV}] ERROR: $1 must match $3, got: $2" >&2
+    exit 2
+  fi
+}
+
+require_match APP_ENV "${APP_ENV}" "${APP_ENV_PATTERN}"
+require_match APP_VERSION "${APP_VERSION}" "${APP_VERSION_PATTERN}"
+require_match LOCK_TIMEOUT "${LOCK_TIMEOUT}" "${LOCK_TIMEOUT_PATTERN}"
 
 REF_LINE_PATTERN='^IMAGE_REF(_[A-Z0-9_]+)?=[A-Za-z0-9._/:@-]+$'
 BLANK_LINE_PATTERN='^[[:space:]]*$'
@@ -93,6 +126,16 @@ if [ -n "${DEPLOY_FILES_SHA}" ] && ! [[ "${DEPLOY_FILES_SHA}" =~ ^[0-9a-f]{64}$ 
 fi
 
 cd "${DEPLOY_PATH}"
+
+if command -v flock > /dev/null 2>&1; then
+  exec 9>"${DEPLOY_PATH}/.deploy.lock"
+  if ! flock -w "${LOCK_TIMEOUT}" 9; then
+    echo "[deploy:${APP_ENV}] ERROR: another deploy holds ${DEPLOY_PATH}/.deploy.lock (waited ${LOCK_TIMEOUT}s)" >&2
+    exit 1
+  fi
+else
+  echo "[deploy:${APP_ENV}] WARNING: flock not found; deploying without a lock" >&2
+fi
 
 STATE_FILE="${DEPLOY_PATH}/.deployed-image"
 ENV_FILE="${DEPLOY_PATH}/.env"
@@ -148,21 +191,37 @@ if [ -n "${PREVIOUS_SET}" ]; then
   printf '  %s\n' "${PREVIOUS_SET}"
 fi
 
-# Prints the compose project name derived from the directory name and the environment.
+# Prints the compose project name derived from the directory name and the environment, or nothing
+# when the directory name has no usable characters.
 derive_project_name() {
-  printf '%s-%s' "$(basename "${DEPLOY_PATH}")" "${APP_ENV}" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9_-]/-/g'
+  local base
+  base="$(basename "${DEPLOY_PATH}" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9_-]/-/g' | sed 's/^[^a-z0-9]*//')"
+  if [ -n "${base}" ]; then
+    printf '%s-%s' "${base}" "$(printf '%s' "${APP_ENV}" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9_-]/-/g')"
+  fi
 }
 
-if ! grep -q '^COMPOSE_PROJECT_NAME=' "${ENV_FILE}" 2>/dev/null \
-  && ! grep -qE '^name:' "${DEPLOY_PATH}/compose.yml" 2>/dev/null; then
-  if [ -f "${STATE_FILE}" ]; then
-    echo "[deploy:${APP_ENV}] NOTICE: the compose project name follows the directory name; environments sharing a host should set COMPOSE_PROJECT_NAME in .env (a running stack keeps its current name until that is done)"
+# Prints the compose project label of the first container started from this directory, if any.
+existing_project_name() {
+  { docker ps -a --filter "label=com.docker.compose.project.working_dir=$(pwd)" --format '{{.Label "com.docker.compose.project"}}' 2>/dev/null || true; } | { grep -m 1 . || true; }
+}
+
+if ! grep -q '^COMPOSE_PROJECT_NAME=' "${ENV_FILE}" 2>/dev/null   && ! grep -qE '^name:' "${DEPLOY_PATH}/compose.yml" 2>/dev/null; then
+  CURRENT_PROJECT_NAME="$(existing_project_name)"
+  if [ -f "${STATE_FILE}" ] || [ -n "${CURRENT_PROJECT_NAME}" ]; then
+    echo "[deploy:${APP_ENV}] NOTICE: the compose project name follows the directory name. To keep it and silence this notice, add COMPOSE_PROJECT_NAME=${CURRENT_PROJECT_NAME:-<directory name>} to .env. Renaming a project starts it with new, empty named volumes (volumes are prefixed with the project name), so copy volume data first."
   else
     PROJECT_NAME="$(derive_project_name)"
-    upsert_env "COMPOSE_PROJECT_NAME" "${PROJECT_NAME}"
-    echo "[deploy:${APP_ENV}] Compose project name set to ${PROJECT_NAME}"
+    if [ -n "${PROJECT_NAME}" ]; then
+      upsert_env "COMPOSE_PROJECT_NAME" "${PROJECT_NAME}"
+      echo "[deploy:${APP_ENV}] Compose project name set to ${PROJECT_NAME}"
+    else
+      echo "[deploy:${APP_ENV}] NOTICE: cannot derive a compose project name from $(basename "${DEPLOY_PATH}"); set COMPOSE_PROJECT_NAME in .env"
+    fi
   fi
 fi
+
+PREVIOUS_APP_VERSION="$({ sed -n 's/^APP_VERSION=//p' "${ENV_FILE}" 2>/dev/null || true; } | tail -n 1)"
 
 upsert_env_set "${NEW_SET}"
 upsert_env "APP_ENV" "${APP_ENV}"
@@ -191,6 +250,9 @@ docker compose logs --tail=50 >&2 || true
 if [ -n "${PREVIOUS_SET}" ] && [ "$(sorted_lines "${PREVIOUS_SET}")" != "$(sorted_lines "${NEW_SET}")" ]; then
   echo "[deploy:${APP_ENV}] Rolling back to previous images" >&2
   upsert_env_set "${PREVIOUS_SET}"
+  if [ -n "${PREVIOUS_APP_VERSION}" ]; then
+    upsert_env "APP_VERSION" "${PREVIOUS_APP_VERSION}"
+  fi
   docker compose up -d --remove-orphans --wait --wait-timeout "${WAIT_TIMEOUT}" || true
 fi
 
