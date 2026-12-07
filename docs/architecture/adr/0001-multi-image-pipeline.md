@@ -103,8 +103,8 @@ applied. The workflow therefore hashes the `deploy_files` (sha256 over sorted `<
 passes `DEPLOY_FILES_SHA` to `deploy.sh` (which also writes it to `.env`, so a manual `compose up` agrees) and to the compose
 commands of the no-`deploy.sh` fallback. Services that mount a deploy file declare
 `labels: { deploy.files.sha: "${DEPLOY_FILES_SHA:-}" }`; a changed hash recreates exactly those services. It is not rolled back.
-`deploy_files` may not target `.env`, `.deployed-image`, `.image-refs`, `deploy.sh`, `compose.yml` or the compose file's own
-name, and the entries (and, when `enable_deploy` is true, the `deploy.sh` capability) are validated in the quality job, on pull
+`deploy_files` may not target `.env`, `.deployed-image`, `.image-refs`, `.deploy.lock`, `deploy.sh`, `compose.yml` or the compose
+file's own name, an entry may not contain an empty or `.` segment (so one file has one spelling), and the entries (and, when `enable_deploy` is true, the `deploy.sh` capability) are validated in the quality job, on pull
 requests too, instead of first failing after publish.
 
 **CI inputs.** `ci_env_file` (repo-relative) is passed as `--env-file` to every compose call in the quality validation and in
@@ -115,13 +115,36 @@ multi-image DAST: compose interpolates each file before merging, so an override 
 
 **Compose project name.** Compose derives the project name from the deploy directory's basename, so dev and prod hosts using
 `/opt/homelab/<env>/<app>` would share one project. On a first deploy `deploy.sh` writes `COMPOSE_PROJECT_NAME=<dir>-<env>` to
-`.env` unless `.env` or `compose.yml` already names the project. An existing deployment is never renamed (that orphans its
-containers and collides on published ports); it only gets a `NOTICE`, and the README documents the manual migration.
+`.env` unless `.env` or `compose.yml` already names the project. A first deploy means no state file **and** no container
+labelled with this directory as `com.docker.compose.project.working_dir`, compose's own record, so a stack started by hand or
+by the no-`deploy.sh` fallback counts as existing. The basename is sanitised and stripped of leading characters outside
+`[a-z0-9]`; when nothing is left no key is written and a `NOTICE` asks for one. An existing deployment is never renamed (that
+orphans its containers and collides on published ports); it only gets a `NOTICE` naming its current project. **Renaming a
+project also starts it with new, empty named volumes**, because volumes are prefixed with the project name, so the README
+gives three options: keep the current name in `COMPOSE_PROJECT_NAME`, copy the volume data first, or give the volume an explicit
+`name:`. `docker compose down` plus a rename is not a migration: the data stays in the old volume.
 
-**Build-time secrets: not in v1.1.0.** `build_args` land in the image history and the provenance attestation, both pushed with
-the image, and BuildKit `secrets:` and `ssh:` are not exposed. The README says so and tells callers never to put credentials in
-`build_args`. A `workflow_call` secret forwarded to `build-push-action` `secrets:` is the follow-up; it changes the secret
-surface of the workflow and is decided separately.
+**Deploys are serialised.** Each deploy job has the concurrency group `deploy-<repository>-<environment name>` with
+`cancel-in-progress: false`, so two runs never deploy to one environment at once; GitHub keeps only the newest pending run, so
+the newest wins, and tag and branch deploys to one environment queue behind each other. On the host `deploy.sh` also takes an
+`flock` on `${DEPLOY_PATH}/.deploy.lock` (wait `LOCK_TIMEOUT`, default 300 s; timeout exits 1; no `flock` means a `WARNING` and
+no lock), which covers a manual run overlapping a pipeline run. The lock file is never deleted, since deleting it races with
+the next locker.
+
+**Input allow-lists.** `APP_ENV` and the `*_environment` inputs match `^[A-Za-z0-9._-]+$`, `APP_VERSION` matches
+`^[A-Za-z0-9._+-]+$`, and `DEPLOY_PATH` must be absolute without a `'`, because these values reach `sed` and a single-quoted ssh
+command line. A tag that does not fit fails the run; a branch name is derived, so its other characters become `-`.
+
+**Build-time secrets: the `BUILD_SECRETS` secret.** `build_args` land in the image history and the provenance attestation, both
+pushed with the image, so credentials never go there. An optional `workflow_call` secret `BUILD_SECRETS` (one `id=value` per
+line) is forwarded to the `secrets:` of all three `build-push-action` steps (test target, scan build, publish build) and read
+in the Dockerfile with `RUN --mount=type=secret`; it reaches neither the image history nor the provenance. One set is shared by
+every image, which keeps the surface small; a per-image set is not offered. `secrets: inherit` callers get it with no change.
+BuildKit `ssh:` is still not exposed. (This reverses the earlier "not in v1.1.0" scope note.)
+
+**Registry login for build and DAST.** `build-and-scan` and `dast` log in when `registry` is `ghcr.io` or `REGISTRY_PASSWORD`
+is set (both jobs request `packages: read`), so private base images and private images in the DAST stack pull. The condition
+avoids a failing docker.io login with a fallback token and keeps a fork pull request without secrets building as before.
 
 **Atomic rollback.** `.deployed-image` holds the deployed set. A set that is exactly `{IMAGE_REF}` is written as the bare
 ref (the pre-existing format), so an older `deploy.sh` can still read it after a downgrade; any other set is written as
@@ -131,6 +154,8 @@ compose**: compose gives the shell environment precedence over `.env`, and the w
 line, so without the unset a rollback re-applies the failing ref. (This bug predates multi-image support: rollback was a no-op.)
 Refs must match `^[A-Za-z0-9._/:@-]+$` (they reach `sed` and `.env`); anything else is rejected before any change (exit 2). A state
 file that fails the same validation prints a `WARNING` and disables rollback for that deploy; the deploy itself continues.
+Rollback restores `APP_VERSION` in `.env` as well as the image set, so a manual `compose up` after a rollback reports the
+version that is running; `DEPLOY_FILES_SHA` is not restored.
 
 **Versioning.** Backward compatible: proposed as `v1.1.0`, moving `v1`.
 
@@ -152,6 +177,9 @@ file that fails the same validation prints a `WARNING` and disables rollback for
   (`${VAR:?}` cannot be satisfied by an override, because compose interpolates each file before merging).
 - The on-demand full active pen test needs a deployed test URL (`SMOKE_TEST_BASE_URL` / `APP_URL`) for multi-image apps; the
   ephemeral single-container fallback applies to single-image apps only.
+- **Known limits.** The no-`deploy.sh` fallback does not persist `DEPLOY_FILES_SHA`, so a manual `docker compose up` on such a
+  host recreates labelled services once. Scan images are workflow artifacts (1-day retention, counted against the artifact
+  quota), so "Re-run failed jobs" after a day fails at the download; each image's size is written to the step summary.
 - Rollback restores image digests, not the compose file: `compose.yml` and `deploy_files` are overwritten before deploy (an
   existing limitation, unchanged). A service added in the failed release keeps its new ref.
 - **Two calls of this reusable workflow inside one caller run collide on artifact names** (`upload-artifact@v4` names are

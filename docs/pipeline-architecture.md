@@ -115,7 +115,7 @@ flowchart LR
 
 ## 3. Deployment & Automatic Rollback Sequence
 
-Every environment (`dev`, `test`, `prod`) uses the same idempotent `deploy/deploy.sh` handshake over SSH so failed deployments recover automatically and block promotion to the next stage. The deployed digests are a **set**: one `KEY=ref` line per image (`IMAGE_REF` for a single-image app, `IMAGE_REF_<NAME>` otherwise), and the whole set deploys or rolls back together.
+Every environment (`dev`, `test`, `prod`) uses the same idempotent `deploy/deploy.sh` handshake over SSH so failed deployments recover automatically and block promotion to the next stage. The deployed digests are a **set**: one `KEY=ref` line per image (`IMAGE_REF` for a single-image app, `IMAGE_REF_<NAME>` otherwise), and the whole set deploys or rolls back together. Deploys to one environment are serialised twice: by a workflow concurrency group per environment (newest pending run wins) and by an `flock` on the host.
 
 ```mermaid
 sequenceDiagram
@@ -127,6 +127,7 @@ sequenceDiagram
     GHA->>Host: Copy compose.yml, deploy_files, .image-refs & deploy/deploy.sh via SCP
     GHA->>Host: docker login (ephemeral token via stdin)
     GHA->>Host: Run deploy.sh (IMAGE_REFS_FILE=.image-refs, APP_ENV)
+    Host->>Host: Validate inputs; take the flock on .deploy.lock (waits up to LOCK_TIMEOUT)
     Host->>Host: Validate the new set; read .deployed-image as the previous set
     Host->>Host: Unset every IMAGE_REF* variable (so .env decides, not the shell)
     Host->>Host: Update .env with every key of the new set (preserving app secrets)
@@ -140,7 +141,7 @@ sequenceDiagram
         GHA-->>GHA: Write Step Summary & unlock next stage
     else Any service crashes or stays Unhealthy
         App-->>Host: Healthcheck timeout / non-zero
-        Host->>Host: Restore every key of the previous set in .env
+        Host->>Host: Restore every key of the previous set, and APP_VERSION, in .env
         Host->>App: Rollback: docker compose up -d --wait (all services)
         Host-->>GHA: Exit 1 (Failed + Rolled Back)
         GHA-->>GHA: Halt promotion to next environment

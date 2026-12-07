@@ -86,4 +86,6 @@ jobs:
       enable_deploy: true
       target_environment: ${{ inputs.target_environment != '' && inputs.target_environment || 'auto' }}
       healthcheck_path: "/healthz"
+    # `secrets: inherit` also passes an optional BUILD_SECRETS secret (one id=value per line, read in the
+    # Dockerfile with RUN --mount=type=secret,id=<id>) to every image build. See the README.
     secrets: inherit
