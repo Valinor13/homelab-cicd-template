@@ -8,7 +8,9 @@ A small app of three containers, used to demonstrate and self-test the `images` 
   `API_INTERNAL_URL`, baked into the image at build time (a per-image build arg).
 - `edge`: stock `nginxinc/nginx-unprivileged:1.27-alpine` with `edge/nginx.conf` mounted read-only. It is the only
   published port (`APP_PORT`, default 8080): `/api/` goes to `api`, everything else to `web`. The pipeline ships
-  `edge/nginx.conf` to the host through `deploy_files`.
+  `edge/nginx.conf` to the host through `deploy_files`. The edge service carries the `deploy.files.sha` label so a changed
+  config recreates it (see `deploy_files` in the root README), and `nginx.conf` re-resolves its upstreams through Docker's
+  DNS (`resolver 127.0.0.11`) so a recreated `api` or `web` is found without restarting the edge.
 
 Compose placeholders are `IMAGE_REF_API` and `IMAGE_REF_WEB`; both default to local tags so the stack starts without them.
 
@@ -40,4 +42,7 @@ images: |
   ]
 compose_file: examples/multi-image/compose.yml
 deploy_files: examples/multi-image/edge/nginx.conf
+ci_env_file: examples/multi-image/ci.env
 ```
+
+`ci.env` holds `APP_PORT=8080`, a stand-in for a non-secret value the compose file reads; see `ci_env_file` in the root README.

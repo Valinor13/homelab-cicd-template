@@ -68,6 +68,8 @@ jobs:
       # deploy_files: |
       #   deploy/nginx.conf
       # dast_url: "http://127.0.0.1:8080"   # front door of the stack, scanned by ZAP
+      # ci_env_file: "ci.env"               # non-secret values for ${VAR:?} in compose.yml (any app)
+      # deploy_wait_timeout: "120"          # seconds to wait for healthy services (default 60), e.g. JVM or .NET
 
       # --- Security, Pen Testing (SAST/DAST) & Architecture Governance Gates ---
       trivy_severity: "HIGH,CRITICAL"

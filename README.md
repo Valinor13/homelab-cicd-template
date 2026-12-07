@@ -60,6 +60,7 @@ Edit `.github/workflows/ci-cd.yml` in the new app repo:
 - **`platforms`**: Defaults to `linux/amd64,linux/arm64` (x86 servers + Raspberry Pi/ARM). Set `linux/amd64` for faster single-arch builds.
 - **`dockerfile_test_target` / `test_command`**: Runs your `Dockerfile`'s `test` stage and/or any custom shell test command.
 - **`images`, `deploy_files`, `dast_compose_file`, `dast_url`**: For apps that ship several images, see [Multi-image apps](#multi-image-apps).
+- **`ci_env_file`, `deploy_wait_timeout`, `dast_wait_timeout`**: For any app: CI-only compose values and slow-starting services, see the Other inputs table in [Multi-image apps](#multi-image-apps).
 
 ---
 
@@ -88,6 +89,8 @@ During deployment, `deploy/deploy.sh` pulls the exact immutable `image@sha256:..
 
 > **Single-image callers: re-copy `deploy/deploy.sh` from this template.** Before the multi-image change, rollback was a no-op: the pipeline passed `IMAGE_REF` in the script's environment, and `docker compose` gives the environment precedence over `.env`, so the rollback re-applied the failing ref. The fixed script unsets every `IMAGE_REF*` variable before calling compose. The workflow cannot repair an old copy of the script, and your `ci-cd.yml` and `compose.yml` need no change. See [ADR-0001](./docs/architecture/adr/0001-multi-image-pipeline.md#decision).
 
+**Compose project name.** On a **first** deploy (no `.deployed-image` yet) `deploy.sh` writes `COMPOSE_PROJECT_NAME=<dir>-<env>` to the host `.env`, where `<dir>` is the last segment of `DEPLOY_PATH` and `<env>` is the environment (`dev`/`test`/`prod`), lowercased with characters outside `[a-z0-9_-]` turned into `-`. This keeps `/opt/homelab/dev/my-new-app` and `/opt/homelab/prod/my-new-app` from sharing one project. It does nothing if `.env` already has a `COMPOSE_PROJECT_NAME` or `compose.yml` has a top-level `name:`. An **existing deployment is never renamed** (renaming orphans its containers and collides on published ports); it gets a `NOTICE` line in the deploy log instead. To migrate one: run `docker compose down` in its deploy directory, add `COMPOSE_PROJECT_NAME=<dir>-<env>` to `.env`, then redeploy.
+
 `deploy.sh` details worth knowing:
 - Refs are limited to `[A-Za-z0-9._/:@-]` (they reach `sed` and `.env`); anything else exits 2 before any change is made.
 - `.deployed-image` records the deployed set. A single-image app keeps the bare ref it always had; multi-image apps get `KEY=ref` lines. An invalid state file prints a `WARNING` and **disables rollback for that deploy**; the deploy itself continues.
@@ -105,28 +108,32 @@ When `images` is empty (the default) the pipeline runs in single-image mode, dri
 
 | Key | Required | Default | Meaning |
 | :--- | :---: | :--- | :--- |
-| `name` | yes | | `^[a-z0-9][a-z0-9-]*$`, unique. Drives the compose placeholder, cache scope and artifact names |
+| `name` | yes | | `^[a-z0-9]([a-z0-9-]*[a-z0-9])?$` (no leading or trailing hyphen), unique. Drives the compose placeholder, cache scope and artifact names |
 | `dockerfile` | | `./Dockerfile` | |
 | `context` | | `.` | |
 | `target` | | last stage | Build stage to publish |
 | `test_target` | | skip | Stage run as the containerized test |
-| `build_args` | | none | Newline-separated `KEY=VALUE`, used for both the scan and publish builds |
+| `build_args` | | none | Newline-separated `KEY=VALUE`, used for both the scan and publish builds. **Never put credentials here**: values are recorded in the image history and in the provenance attestation, both pushed with the image (see Known limits below) |
 | `platforms` | | the `platforms` input | |
-| `image` | | `<owner>/<repo>-<name>` lowercased | Repository path without registry |
+| `image` | | `<owner>/<repo>-<name>` lowercased | Repository path without registry. A registry prefix (first segment containing `.` or `:`, or `localhost`) is rejected, and two entries resolving to the same image are rejected |
 
 **Other inputs**
 
 | Input | Meaning |
 | :--- | :--- |
-| `deploy_files` | Newline-separated repo paths (for example an edge proxy config) shipped to the host at their path relative to the `compose_file` directory. Must be relative, inside that directory, and contain no `..` |
-| `dast_compose_file` | Compose override merged over `compose_file` when the whole stack boots for DAST (CI-only settings such as dummy secrets). Multi-image only |
+| `deploy_files` | Newline-separated repo paths (for example an edge proxy config) shipped to the host at their path relative to the `compose_file` directory. Must exist, be relative, inside that directory, contain no `..`, and not target `.env`, `.deployed-image`, `.image-refs`, `deploy.sh`, `compose.yml` or the compose file's own name. The pipeline hashes the files into `DEPLOY_FILES_SHA`; compose does not notice a changed bind-mounted file, so **a changed file only recreates services that carry the label** `labels: { deploy.files.sha: "${DEPLOY_FILES_SHA:-}" }`. Add it to every service that mounts a deploy file ([example](./examples/multi-image/compose.yml)). Checked on pull requests too |
+| `dast_compose_file` | Compose override merged over `compose_file` when the whole stack boots for DAST (CI-only settings such as dummy values). Multi-image only. It cannot satisfy a `${VAR:?}` in `compose_file`; use `ci_env_file` for that |
 | `dast_url` | URL ZAP scans, the front door of the stack. Default `http://127.0.0.1:<dast_port>`. Multi-image only |
+| `ci_env_file` | Repo-relative env file (no `..`) passed as `--env-file` to every `docker compose` call in the quality validation and in multi-image DAST. Use it for non-secret dummy values that `compose.yml` requires, such as `${DB_PASSWORD:?}`, since a runner has no host `.env` and compose interpolates each file before merging. Default none. The self-test uses [`examples/multi-image/ci.env`](./examples/multi-image/ci.env) |
+| `deploy_wait_timeout` | Seconds the deploy waits for services to become healthy: forwarded to `deploy.sh` as `WAIT_TIMEOUT` and used as `--wait-timeout` by the no-`deploy.sh` fallback. Positive integer, default `60`. Raise it for slow starters (JVM, .NET) and for long dependency chains |
+| `dast_wait_timeout` | Seconds to wait for the DAST target: the compose `--wait-timeout` (multi-image) and the readiness poll, one attempt per second, in **both** modes. Positive integer, default `180`. **Behaviour change for v1 callers:** the single-image readiness poll was 30 attempts and is now 180 by default; a container that never becomes ready now fails after 3 minutes instead of 30 seconds |
+| `compose_file` | In multi-image mode with `enable_dast: true`, the file must exist: DAST without a compose file fails with an error. Set `enable_dast: false` for an app with no compose file |
 
-**Compose placeholders.** Each image is referenced from `compose.yml` as `IMAGE_REF_<NAME>`: the name upper-cased with `-` replaced by `_` (`api` becomes `${IMAGE_REF_API}`). Stock images (PostgreSQL, nginx) and `profiles` services need no placeholder.
+**Compose placeholders.** Each image is referenced from `compose.yml` as `IMAGE_REF_<NAME>`: the name upper-cased with `-` replaced by `_` (`api` becomes `${IMAGE_REF_API}`). Stock images (PostgreSQL, nginx) and `profiles` services need no placeholder. The quality job warns (`::warning::`, not an error, since build-only images are legitimate) when the compose file never reads a placeholder, which catches a misspelt `IMAGE_REF_MOBILE_WEB`.
 
 **Requirements and behaviour**
-- **Take the new `deploy/deploy.sh`.** A multi-image deploy fails before touching the host if the repo's `deploy/deploy.sh` has no `IMAGE_REFS_FILE` support.
-- **DAST boots the real stack in CI**, so `compose_file` (or `dast_compose_file`) must start on a runner with no host `.env`. The on-demand full pen test needs a deployed test URL (`SMOKE_TEST_BASE_URL` / `APP_URL`).
+- **Take the new `deploy/deploy.sh`.** A multi-image deploy with `enable_deploy: true` fails before touching the host if the repo's `deploy/deploy.sh` has no `IMAGE_REFS_FILE` support. The check runs in the quality job (pull requests too) and only when `enable_deploy` is true, so build-only repos need no `deploy.sh`.
+- **DAST boots the real stack in CI**, so `compose_file` must start on a runner with no host `.env`: use `${VAR:-default}`, a plain `${VAR}` that `dast_compose_file` sets, or a `ci_env_file` for `${VAR:?}`. The on-demand full pen test needs a deployed test URL (`SMOKE_TEST_BASE_URL` / `APP_URL`).
 - **Check names.** Per-image jobs are new: `Build & Scan Image (<name>)`, `Publish Image (<name>)`, `DAST (OWASP ZAP Baseline)`, `Collect Image Digests`. The aggregate job `Build, Scan & Publish Image` keeps the v1 name and runs on PRs too. **Only that aggregate check is safe to mark as required** in branch protection: the per-image `Publish Image (<name>)` legs are skipped on pull requests, so a required check with that name never reports and blocks the merge.
 - **Run-level limits.** Two calls of the reusable workflow in one caller run collide on artifact names, so use one call per workflow file. Buildx cache scopes are per image, so single-image callers lose their cache once on upgrade, and the Trivy SARIF category is now `trivy-<name>`.
 
@@ -136,6 +143,17 @@ When `images` is empty (the default) the pipeline runs in single-image mode, dri
 - Bracketed IPv6 registry hosts are rejected.
 - Rollback restores image digests, not `compose.yml` or `deploy_files`, and a service added in the failed release keeps its new ref.
 - In the example app, the edge proxy's own errors on `/api/` carry no security headers.
+- **Build-time secrets are not supported yet.** `build_args` are recorded in the image history and in the provenance attestation that is pushed with the image, so never put credentials there (not even through `${{ vars.* }}`); BuildKit `secrets:` and `ssh:` are not exposed, so a build that needs a private package index or module cannot run in this pipeline. Decision: [ADR-0001](./docs/architecture/adr/0001-multi-image-pipeline.md#decision).
+- DAST is the ZAP baseline spider against one front-door URL, so API-only backends get little coverage and there is no OpenAPI scan mode.
+- Fully non-HTTP apps (workers, queues) set `enable_dast: false`; mixed apps are scanned through the front door only.
+- `.trivyignore`, `.zap/rules.tsv` and `.hadolint.yaml` are repo-global: a waiver applies to every image.
+- Trivy, Hadolint and the build scan cover the built images only. Stock images in the compose file (PostgreSQL, nginx) are not scanned, are not part of the digest set (so neither pinned nor rolled back; pin them by digest in `compose.yml`), and scan and DAST run on the `linux/amd64` variant even when `platforms` excludes it.
+- Rollback does not undo a migration, and deploys are not blue/green (services are recreated in dependency order, so old and new versions overlap briefly), so use expand/contract migrations; rolling back from multi-image to a single-image release has nothing meaningful to restore, because the old compose file is already overwritten and `--remove-orphans` removed the old service.
+- Registries must use TLS with a certificate the runner trusts; plain-HTTP and custom-CA registries need Buildx configuration the workflow cannot take.
+- In multi-image mode `image_name`, `dockerfile`, `context` and `dockerfile_test_target` are ignored (use the per-image keys), `dast_port` is the host port of the front door, and the containerized test build receives no `build_args`.
+- The host needs a Docker Compose v2 that supports `up --wait --wait-timeout` and `service_completed_successfully` under `--wait`; this was verified on Compose v5.5.1 only.
+- Scan images and digest files travel as workflow artifacts with a one-day retention, so "Re-run failed jobs" after a day fails at the artifact download; push again instead.
+- **Version.** These changes are proposed as `v1.1.0` (moving `v1`); that tag does not exist until it is released, although the `deploy.sh` error message already says "v1.1.0 or later".
 
 Self-tests: `.github/workflows/self-test-single.yml` and `.github/workflows/self-test-multi.yml` call the workflow by local path, one call per file.
 

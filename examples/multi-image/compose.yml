@@ -76,6 +76,10 @@ services:
       - "${APP_PORT:-8080}:8080"
     volumes:
       - ./edge/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    # Compose does not hash bind-mounted files. The pipeline passes DEPLOY_FILES_SHA (a hash of every deploy_files
+    # entry); a changed value changes this label and recreates the service, so the new config is applied.
+    labels:
+      deploy.files.sha: "${DEPLOY_FILES_SHA:-}"
     depends_on:
       api:
         condition: service_healthy

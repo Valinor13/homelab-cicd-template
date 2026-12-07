@@ -58,14 +58,14 @@ this change reviewable; consolidation is a separate change.
 
 | Key | Required | Default | Meaning |
 |---|---|---|---|
-| `name` | yes | — | `^[a-z0-9][a-z0-9-]*$`, unique. Drives the placeholder, cache scope and artifact names. |
+| `name` | yes | — | `^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`, unique. Drives the placeholder, cache scope and artifact names. |
 | `dockerfile` | no | `./Dockerfile` | |
 | `context` | no | `.` | |
 | `target` | no | `""` (last stage) | Build stage to publish. |
 | `test_target` | no | `""` (skip) | Stage run as the containerized test, like `dockerfile_test_target`. |
 | `build_args` | no | `""` | Newline-separated `KEY=VALUE`, passed to both scan and publish builds. |
 | `platforms` | no | the `platforms` input | |
-| `image` | no | `<owner>/<repo>-<name>` lowercased | Repository path without registry. |
+| `image` | no | `<owner>/<repo>-<name>` lowercased | Repository path without registry (a registry prefix is rejected). Resolved images must be unique. |
 
 When `images` is empty the legacy inputs become one entry: `name: app`, placeholder `IMAGE_REF`, image `image_name` or
 `<owner>/<repo>`, `test_target: dockerfile_test_target`. Single-image behaviour is otherwise unchanged.
@@ -97,6 +97,32 @@ deploy **fails before touching the host** if the caller's `deploy/deploy.sh` doe
 `deploy_files` input (newline-separated repo paths) ships extra files such as an edge config, placed under the deploy path at
 their path relative to the compose file's directory.
 
+**Deploy files are applied through a hash label.** Compose recreates a service when its configuration or image changes, but
+it does not hash the content of a bind-mounted or `configs:` file, so a changed `edge/nginx.conf` would be shipped and never
+applied. The workflow therefore hashes the `deploy_files` (sha256 over sorted `<relpath>\0<sha256(content)>\n` records) and
+passes `DEPLOY_FILES_SHA` to `deploy.sh` (which also writes it to `.env`, so a manual `compose up` agrees) and to the compose
+commands of the no-`deploy.sh` fallback. Services that mount a deploy file declare
+`labels: { deploy.files.sha: "${DEPLOY_FILES_SHA:-}" }`; a changed hash recreates exactly those services. It is not rolled back.
+`deploy_files` may not target `.env`, `.deployed-image`, `.image-refs`, `deploy.sh`, `compose.yml` or the compose file's own
+name, and the entries (and, when `enable_deploy` is true, the `deploy.sh` capability) are validated in the quality job, on pull
+requests too, instead of first failing after publish.
+
+**CI inputs.** `ci_env_file` (repo-relative) is passed as `--env-file` to every compose call in the quality validation and in
+multi-image DAST: compose interpolates each file before merging, so an override cannot satisfy `${VAR:?}` in the base file.
+`deploy_wait_timeout` (default 60) is forwarded to `deploy.sh` as `WAIT_TIMEOUT` and used by the fallback; `dast_wait_timeout`
+(default 180) is the multi-image `--wait-timeout` and the readiness poll (1 s per attempt) in both modes, so slow starters
+(JVM, .NET, dependency chains) need no edit to a copied `deploy.sh`. The single-image poll was 30 attempts before this change.
+
+**Compose project name.** Compose derives the project name from the deploy directory's basename, so dev and prod hosts using
+`/opt/homelab/<env>/<app>` would share one project. On a first deploy `deploy.sh` writes `COMPOSE_PROJECT_NAME=<dir>-<env>` to
+`.env` unless `.env` or `compose.yml` already names the project. An existing deployment is never renamed (that orphans its
+containers and collides on published ports); it only gets a `NOTICE`, and the README documents the manual migration.
+
+**Build-time secrets: not in v1.1.0.** `build_args` land in the image history and the provenance attestation, both pushed with
+the image, and BuildKit `secrets:` and `ssh:` are not exposed. The README says so and tells callers never to put credentials in
+`build_args`. A `workflow_call` secret forwarded to `build-push-action` `secrets:` is the follow-up; it changes the secret
+surface of the workflow and is decided separately.
+
 **Atomic rollback.** `.deployed-image` holds the deployed set. A set that is exactly `{IMAGE_REF}` is written as the bare
 ref (the pre-existing format), so an older `deploy.sh` can still read it after a downgrade; any other set is written as
 `KEY=ref` lines. A bare-ref file is read as `IMAGE_REF=<ref>`. A failed `up --wait` rolls back **every** service to the
@@ -122,7 +148,8 @@ file that fails the same validation prints a `WARNING` and disables rollback for
   workflow cannot fix an old copy, which still lets the shell's `IMAGE_REF` override `.env` on rollback. Their `ci-cd.yml` and
   `compose.yml` need no change.
 - Multi-image DAST boots the real compose stack in CI, so the compose file must start on a runner with no host `.env`:
-  required secrets need CI-safe defaults or a `dast_compose_file` override.
+  required variables need a `${VAR:-default}`, a plain `${VAR}` that a `dast_compose_file` override sets, or a `ci_env_file`
+  (`${VAR:?}` cannot be satisfied by an override, because compose interpolates each file before merging).
 - The on-demand full active pen test needs a deployed test URL (`SMOKE_TEST_BASE_URL` / `APP_URL`) for multi-image apps; the
   ephemeral single-container fallback applies to single-image apps only.
 - Rollback restores image digests, not the compose file: `compose.yml` and `deploy_files` are overwritten before deploy (an
