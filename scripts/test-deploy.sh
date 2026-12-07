@@ -50,7 +50,7 @@ fail_next_ups() { echo "$1" > "${FAIL_UPS_FILE}"; }
 # run_deploy [VAR=value ...]: runs deploy.sh with a clean ref environment plus the given vars.
 run_deploy() {
   EXIT_CODE=0
-  env -u IMAGE_REF -u IMAGE_REFS_FILE \
+  env -u IMAGE_REF -u IMAGE_REFS_FILE -u DEPLOY_FILES_SHA \
     PATH="${FAKE_BIN}:${PATH}" FAKE_DOCKER_LOG="${DOCKER_LOG}" FAKE_DOCKER_ENV_LOG="${DOCKER_ENV_LOG}" FAKE_FAIL_UPS_FILE="${FAIL_UPS_FILE}" \
     DEPLOY_PATH="${DEPLOY_DIR}" WAIT_TIMEOUT=5 "$@" \
     bash "${DEPLOY_SCRIPT}" > "${CASE_DIR}/out.log" 2>&1 || EXIT_CODE=$?
@@ -300,6 +300,67 @@ for foreign_line in 'WAIT_TIMEOUT=5' 'PATH=/x'; do
   expect "state overwritten" [ "$(cat "${DEPLOY_DIR}/.deployed-image")" = "reg/app@sha256:new" ]
   finish_case "19 invalid state file ignored on success: ${foreign_line}"
 done
+
+# 20
+SHA_VALID="$(printf 'ab%.0s' $(seq 1 32))"
+begin_case
+run_deploy IMAGE_REF=reg/app@sha256:aaa DEPLOY_FILES_SHA="${SHA_VALID}"
+expect "exit 0" [ "${EXIT_CODE}" -eq 0 ]
+has_line "${DEPLOY_DIR}/.env" "DEPLOY_FILES_SHA=${SHA_VALID}"; check ".env has DEPLOY_FILES_SHA" $?
+finish_case "20 valid deploy files sha upserted"
+
+begin_case
+run_deploy IMAGE_REF=reg/app@sha256:aaa
+expect "exit 0" [ "${EXIT_CODE}" -eq 0 ]
+expect ".env has no DEPLOY_FILES_SHA key" [ -z "$(grep '^DEPLOY_FILES_SHA=' "${DEPLOY_DIR}/.env" || true)" ]
+finish_case "20 no sha leaves .env untouched"
+
+for bad_sha in xyz "${SHA_VALID}0" "$(printf 'AB%.0s' $(seq 1 32))"; do
+  begin_case
+  run_deploy IMAGE_REF=reg/app@sha256:aaa DEPLOY_FILES_SHA="${bad_sha}"
+  expect "exit 2" [ "${EXIT_CODE}" -eq 2 ]
+  expect ".env absent" [ ! -e "${DEPLOY_DIR}/.env" ]
+  expect "docker never called" [ ! -s "${DOCKER_LOG}" ]
+  finish_case "20 invalid sha rejected: ${bad_sha}"
+done
+
+# 21
+begin_case
+MIXED_DIR="${CASE_DIR}/My App_dir"
+mkdir -p "${MIXED_DIR}"
+DEPLOY_DIR="${MIXED_DIR}"
+run_deploy IMAGE_REF=reg/app@sha256:aaa APP_ENV=prod
+expect "exit 0" [ "${EXIT_CODE}" -eq 0 ]
+has_line "${DEPLOY_DIR}/.env" "COMPOSE_PROJECT_NAME=my-app_dir-prod"; check ".env has the derived project name" $?
+expect "log line" grep -qF '[deploy:prod] Compose project name set to my-app_dir-prod' "${CASE_DIR}/out.log"
+finish_case "21 first deploy sets the project name"
+
+# 22
+begin_case
+echo "reg/app@sha256:old" > "${DEPLOY_DIR}/.deployed-image"
+run_deploy IMAGE_REF=reg/app@sha256:new APP_ENV=prod
+expect "exit 0" [ "${EXIT_CODE}" -eq 0 ]
+expect ".env has no COMPOSE_PROJECT_NAME" [ -z "$(grep '^COMPOSE_PROJECT_NAME=' "${DEPLOY_DIR}/.env" || true)" ]
+expect "NOTICE printed" grep -q 'NOTICE: the compose project name follows the directory name' "${CASE_DIR}/out.log"
+finish_case "22 existing deployment is never renamed"
+
+# 23
+begin_case
+printf 'COMPOSE_PROJECT_NAME=chosen\n' > "${DEPLOY_DIR}/.env"
+run_deploy IMAGE_REF=reg/app@sha256:aaa APP_ENV=prod
+expect "exit 0" [ "${EXIT_CODE}" -eq 0 ]
+has_line "${DEPLOY_DIR}/.env" "COMPOSE_PROJECT_NAME=chosen"; check "project name unchanged" $?
+expect "no NOTICE" [ -z "$(grep 'NOTICE' "${CASE_DIR}/out.log" || true)" ]
+expect "no set log line" [ -z "$(grep 'Compose project name set' "${CASE_DIR}/out.log" || true)" ]
+finish_case "23 existing .env project name kept"
+
+# 24
+begin_case
+printf 'name: x\nservices: {}\n' > "${DEPLOY_DIR}/compose.yml"
+run_deploy IMAGE_REF=reg/app@sha256:aaa APP_ENV=prod
+expect "exit 0" [ "${EXIT_CODE}" -eq 0 ]
+expect ".env has no COMPOSE_PROJECT_NAME" [ -z "$(grep '^COMPOSE_PROJECT_NAME=' "${DEPLOY_DIR}/.env" || true)" ]
+finish_case "24 compose file name: respected"
 
 if [ "${FAILED_CASES}" -ne 0 ]; then
   echo "${FAILED_CASES} case(s) failed"

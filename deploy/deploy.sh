@@ -8,7 +8,11 @@ set -euo pipefail
 #   IMAGE_REFS_FILE   Path to a file of KEY=ref lines (KEY is IMAGE_REF or IMAGE_REF_<NAME>), or
 #   IMAGE_REF         A single image ref, treated as a set of one line: IMAGE_REF=<value>.
 #                     One of the two is required. If both are set, IMAGE_REFS_FILE wins.
-# Optional env vars: APP_ENV (default dev), APP_VERSION (default unknown), WAIT_TIMEOUT (default 60)
+# Optional env vars: APP_ENV (default dev), APP_VERSION (default unknown), WAIT_TIMEOUT (default 60),
+#   DEPLOY_FILES_SHA  Hash of the shipped deploy files. When non-empty it must match ^[0-9a-f]{64}$
+#                     (otherwise exit 2 before any change). When valid it is upserted into .env next
+#                     to APP_ENV and APP_VERSION so a manual `docker compose up` on the host sees the
+#                     same value. When empty or unset, .env is left untouched. It is NOT rolled back.
 #
 # Every non-blank line of the set must match ^IMAGE_REF(_[A-Z0-9_]+)?=[A-Za-z0-9._/:@-]+$ and the
 # set must not be empty; otherwise the script exits 2 before touching .env or calling docker.
@@ -25,6 +29,14 @@ set -euo pipefail
 # The previous set is validated like the new one. If the state file is invalid, the script prints a
 # WARNING, ignores it, and deploys with rollback disabled (it never exits for this reason).
 #
+# Compose project name: compose ranks a COMPOSE_PROJECT_NAME in .env above the compose file's
+# top-level name:, and renaming a running project orphans its containers and collides on their
+# published ports. So the script sets COMPOSE_PROJECT_NAME only on a first deploy (no state file),
+# when .env has no COMPOSE_PROJECT_NAME= line and ${DEPLOY_PATH}/compose.yml has no top-level name:
+# line. The value is <basename of DEPLOY_PATH>-<APP_ENV>, lowercased, with every character outside
+# [a-z0-9_-] replaced by "-". When a state file exists and .env has no COMPOSE_PROJECT_NAME, the
+# script only logs a NOTICE: an existing deployment is never renamed.
+#
 # The script unsets IMAGE_REFS_FILE and every IMAGE_REF* variable from its own environment before
 # calling docker: compose gives shell variables precedence over .env, so a leaked IMAGE_REF* would
 # make the rollback `up` re-apply the failing ref.
@@ -35,6 +47,7 @@ DEPLOY_PATH="${DEPLOY_PATH:?DEPLOY_PATH is required}"
 APP_ENV="${APP_ENV:-dev}"
 APP_VERSION="${APP_VERSION:-unknown}"
 WAIT_TIMEOUT="${WAIT_TIMEOUT:-60}"
+DEPLOY_FILES_SHA="${DEPLOY_FILES_SHA:-}"
 
 REF_LINE_PATTERN='^IMAGE_REF(_[A-Z0-9_]+)?=[A-Za-z0-9._/:@-]+$'
 BLANK_LINE_PATTERN='^[[:space:]]*$'
@@ -71,6 +84,11 @@ fi
 
 if [ -z "${NEW_SET}" ]; then
   echo "[deploy:${APP_ENV}] ERROR: the image set is empty" >&2
+  exit 2
+fi
+
+if [ -n "${DEPLOY_FILES_SHA}" ] && ! [[ "${DEPLOY_FILES_SHA}" =~ ^[0-9a-f]{64}$ ]]; then
+  echo "[deploy:${APP_ENV}] ERROR: DEPLOY_FILES_SHA must be 64 lowercase hex characters, got: ${DEPLOY_FILES_SHA}" >&2
   exit 2
 fi
 
@@ -130,9 +148,27 @@ if [ -n "${PREVIOUS_SET}" ]; then
   printf '  %s\n' "${PREVIOUS_SET}"
 fi
 
+# Prints the compose project name derived from the directory name and the environment.
+derive_project_name() {
+  printf '%s-%s' "$(basename "${DEPLOY_PATH}")" "${APP_ENV}" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9_-]/-/g'
+}
+
+if ! grep -q '^COMPOSE_PROJECT_NAME=' "${ENV_FILE}" 2>/dev/null; then
+  if [ -f "${STATE_FILE}" ]; then
+    echo "[deploy:${APP_ENV}] NOTICE: the compose project name follows the directory name; environments sharing a host should set COMPOSE_PROJECT_NAME in .env (a running stack keeps its current name until that is done)"
+  elif ! grep -qE '^name:' "${DEPLOY_PATH}/compose.yml" 2>/dev/null; then
+    PROJECT_NAME="$(derive_project_name)"
+    upsert_env "COMPOSE_PROJECT_NAME" "${PROJECT_NAME}"
+    echo "[deploy:${APP_ENV}] Compose project name set to ${PROJECT_NAME}"
+  fi
+fi
+
 upsert_env_set "${NEW_SET}"
 upsert_env "APP_ENV" "${APP_ENV}"
 upsert_env "APP_VERSION" "${APP_VERSION}"
+if [ -n "${DEPLOY_FILES_SHA}" ]; then
+  upsert_env "DEPLOY_FILES_SHA" "${DEPLOY_FILES_SHA}"
+fi
 
 unset_ref_variables
 
