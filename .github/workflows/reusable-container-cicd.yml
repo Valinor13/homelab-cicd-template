@@ -339,7 +339,7 @@ jobs:
       security-events: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Verify & publish architecture governance status
         shell: bash
@@ -463,7 +463,7 @@ jobs:
       security-events: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Lint Dockerfile with Hadolint
         uses: hadolint/hadolint-action@v3.5.0
@@ -472,11 +472,11 @@ jobs:
           failure-threshold: error
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Run containerized test target
         if: matrix.test_target != ''
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.dockerfile }}
@@ -486,7 +486,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
       - name: Build local linux/amd64 image for pre-push security scan
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.dockerfile }}
@@ -537,7 +537,7 @@ jobs:
 
       - name: Upload scanned image artifact
         if: inputs.enable_dast
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: scan-image-${{ matrix.name }}
           path: scan-image-${{ matrix.name }}.tar
@@ -561,10 +561,10 @@ jobs:
       info: ${{ steps.zap_baseline.outputs.info }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download scanned image artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: scan-image-*
           path: scan-images
@@ -698,7 +698,7 @@ jobs:
 
       - name: Upload OWASP ZAP Baseline pen-test report artifact
         if: always() && hashFiles('zap-reports/zap-baseline-report.*') != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: owasp-zap-baseline-report
           path: zap-reports/zap-baseline-report.*
@@ -737,17 +737,17 @@ jobs:
       attestations: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up QEMU (for multi-arch builds)
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@v4
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Extract Docker metadata (tags & OCI labels)
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ${{ matrix.full_image }}
           tags: |
@@ -759,7 +759,7 @@ jobs:
             type=raw,value=latest,enable={{is_default_branch}}
 
       - name: Log in to container registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ${{ inputs.registry }}
           username: ${{ secrets.REGISTRY_USERNAME || github.actor }}
@@ -767,7 +767,7 @@ jobs:
 
       - name: Build & push multi-arch image with SBOM and Provenance
         id: push
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.dockerfile }}
@@ -820,7 +820,7 @@ jobs:
           printf '%s=%s@%s\n' "$PLACEHOLDER" "$FULL_IMAGE" "$DIGEST" > "image-ref-${IMAGE_NAME}.txt"
 
       - name: Upload image reference artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: image-ref-${{ matrix.name }}
           path: image-ref-${{ matrix.name }}.txt
@@ -858,7 +858,7 @@ jobs:
       image_ref: ${{ steps.collect.outputs.image_ref }}
     steps:
       - name: Download image reference artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: image-ref-*
           path: image-ref-parts
@@ -965,7 +965,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Deploy immutable image to Dev over SSH
         shell: bash
@@ -1115,7 +1115,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Deploy immutable image to Test over SSH
         shell: bash
@@ -1267,11 +1267,11 @@ jobs:
       packages: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Log in to container registry (fallback if testing ephemerally)
         if: vars.SMOKE_TEST_BASE_URL == '' && vars.APP_URL == ''
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ${{ inputs.registry }}
           username: ${{ secrets.REGISTRY_USERNAME || github.actor }}
@@ -1363,7 +1363,7 @@ jobs:
 
       - name: Upload OWASP ZAP Full Active Pen Test artifact
         if: always() && hashFiles('zap-full-reports/zap-full-report.*') != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: owasp-zap-full-pentest-report
           path: zap-full-reports/zap-full-report.*
@@ -1402,7 +1402,7 @@ jobs:
       contents: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Deploy immutable image to Production over SSH
         shell: bash
