@@ -15,10 +15,6 @@ RUN apk upgrade --no-cache \
 
 COPY --chown=appuser:appgroup server.py test_server.py ./
 
-# Per-image build arg baked into a file at build time (a runtime env var cannot replace it)
-ARG API_INTERNAL_URL=http://api:8000
-RUN printf '%s' "${API_INTERNAL_URL}" > /srv/app/api_url.txt     && chown appuser:appgroup /srv/app/api_url.txt
-
 # --- Test stage (used by CI via test_target: test) ---
 FROM base AS test
 USER appuser
@@ -33,6 +29,11 @@ RUN rm -rf /usr/local/lib/python*/site-packages/pip* \
            /usr/local/lib/python*/site-packages/wheel* \
            /usr/local/lib/python*/ensurepip \
            /usr/local/bin/pip*
+
+# Per-image build arg baked into a file at build time (a runtime env var cannot replace it)
+ARG API_INTERNAL_URL=http://api:8000
+RUN printf '%s' "${API_INTERNAL_URL}" > /srv/app/api_url.txt \
+    && chown appuser:appgroup /srv/app/api_url.txt
 
 ARG APP_VERSION=0.1.0-dev
 ENV APP_VERSION=${APP_VERSION} \
