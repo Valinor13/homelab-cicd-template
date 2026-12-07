@@ -256,11 +256,8 @@ finish_case "16 ambient IMAGE_REF_OTHER unset"
 
 # 17
 begin_case
-printf 'IMAGE_REF_API=reg/api@sha256:a1
-IMAGE_REF_OLD=reg/old@sha256:o1
-' > "${DEPLOY_DIR}/.deployed-image"
-printf 'IMAGE_REF_API=reg/api@sha256:a2
-' > "${CASE_DIR}/refs"
+printf 'IMAGE_REF_API=reg/api@sha256:a1\nIMAGE_REF_OLD=reg/old@sha256:o1\n' > "${DEPLOY_DIR}/.deployed-image"
+printf 'IMAGE_REF_API=reg/api@sha256:a2\n' > "${CASE_DIR}/refs"
 fail_next_ups 1
 run_deploy IMAGE_REFS_FILE="${CASE_DIR}/refs" IMAGE_REF_OLD=leak
 expect "exit 1" [ "${EXIT_CODE}" -eq 1 ]
@@ -271,13 +268,10 @@ finish_case "17 rollback up does not see a leaked key of the previous set"
 
 # 18
 begin_case
-printf 'IMAGE_REF=reg/a@sha256:1
-IMAGE_REF_WEB=reg/w@sha256:2
-' > "${CASE_DIR}/refs"
+printf 'IMAGE_REF=reg/a@sha256:1\nIMAGE_REF_WEB=reg/w@sha256:2\n' > "${CASE_DIR}/refs"
 run_deploy IMAGE_REFS_FILE="${CASE_DIR}/refs"
 expect "exit 0" [ "${EXIT_CODE}" -eq 0 ]
-expect "state is exactly the two KEY=ref lines" [ "$(sort "${DEPLOY_DIR}/.deployed-image")" = "$(printf 'IMAGE_REF=reg/a@sha256:1
-IMAGE_REF_WEB=reg/w@sha256:2')" ]
+expect "state is exactly the two KEY=ref lines" [ "$(sort "${DEPLOY_DIR}/.deployed-image")" = "$(printf 'IMAGE_REF=reg/a@sha256:1\nIMAGE_REF_WEB=reg/w@sha256:2')" ]
 finish_case "18 mixed set keeps KEY=ref state format"
 
 # 19
@@ -360,6 +354,9 @@ printf 'name: x\nservices: {}\n' > "${DEPLOY_DIR}/compose.yml"
 run_deploy IMAGE_REF=reg/app@sha256:aaa APP_ENV=prod
 expect "exit 0" [ "${EXIT_CODE}" -eq 0 ]
 expect ".env has no COMPOSE_PROJECT_NAME" [ -z "$(grep '^COMPOSE_PROJECT_NAME=' "${DEPLOY_DIR}/.env" || true)" ]
+printf 'reg/app@sha256:old\n' > "${DEPLOY_DIR}/.deployed-image"
+run_deploy IMAGE_REF=reg/app@sha256:bbb APP_ENV=prod
+expect "existing deployment with name: gets no NOTICE" [ -z "$(grep 'NOTICE' "${CASE_DIR}/out.log" || true)" ]
 finish_case "24 compose file name: respected"
 
 if [ "${FAILED_CASES}" -ne 0 ]; then

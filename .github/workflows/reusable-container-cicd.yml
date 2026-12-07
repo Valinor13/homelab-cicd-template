@@ -474,10 +474,12 @@ jobs:
         shell: bash
         env:
           MULTI: ${{ needs.plan.outputs.multi }}
+          ENABLE_DEPLOY: ${{ inputs.enable_deploy }}
           DEPLOY_FILES: ${{ inputs.deploy_files }}
           COMPOSE_FILE: ${{ inputs.compose_file }}
         run: |
-          if [ "$MULTI" = "true" ]; then
+          # Build-only multi-image repos (enable_deploy: false) need no deploy.sh.
+          if [ "$MULTI" = "true" ] && [ "$ENABLE_DEPLOY" = "true" ]; then
             if [ ! -f "deploy/deploy.sh" ] || ! grep -q 'IMAGE_REFS_FILE' "deploy/deploy.sh"; then
               echo "::error::Multi-image deploy needs deploy/deploy.sh from homelab-cicd-template v1.1.0 or later (supports IMAGE_REFS_FILE)"
               exit 1

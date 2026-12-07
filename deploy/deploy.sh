@@ -153,10 +153,11 @@ derive_project_name() {
   printf '%s-%s' "$(basename "${DEPLOY_PATH}")" "${APP_ENV}" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9_-]/-/g'
 }
 
-if ! grep -q '^COMPOSE_PROJECT_NAME=' "${ENV_FILE}" 2>/dev/null; then
+if ! grep -q '^COMPOSE_PROJECT_NAME=' "${ENV_FILE}" 2>/dev/null \
+  && ! grep -qE '^name:' "${DEPLOY_PATH}/compose.yml" 2>/dev/null; then
   if [ -f "${STATE_FILE}" ]; then
     echo "[deploy:${APP_ENV}] NOTICE: the compose project name follows the directory name; environments sharing a host should set COMPOSE_PROJECT_NAME in .env (a running stack keeps its current name until that is done)"
-  elif ! grep -qE '^name:' "${DEPLOY_PATH}/compose.yml" 2>/dev/null; then
+  else
     PROJECT_NAME="$(derive_project_name)"
     upsert_env "COMPOSE_PROJECT_NAME" "${PROJECT_NAME}"
     echo "[deploy:${APP_ENV}] Compose project name set to ${PROJECT_NAME}"
