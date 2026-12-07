@@ -1,24 +1,80 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Idempotent Docker Compose deployment with automatic rollback on failed healthcheck.
-# Required env vars: IMAGE_REF, DEPLOY_PATH
-# Optional env vars: APP_ENV, APP_VERSION, WAIT_TIMEOUT
+# Idempotent Docker Compose deployment with atomic rollback on failed healthcheck.
+#
+# Required env vars:
+#   DEPLOY_PATH       Directory holding the compose project, .env and .deployed-image.
+#   IMAGE_REFS_FILE   Path to a file of KEY=ref lines (KEY is IMAGE_REF or IMAGE_REF_<NAME>), or
+#   IMAGE_REF         A single image ref, treated as a set of one line: IMAGE_REF=<value>.
+#                     One of the two is required. If both are set, IMAGE_REFS_FILE wins.
+# Optional env vars: APP_ENV (default dev), APP_VERSION (default unknown), WAIT_TIMEOUT (default 60)
+#
+# Every non-blank line of the set must match ^IMAGE_REF(_[A-Z0-9_]+)?=[^[:space:]|&]+$ and the
+# set must not be empty; otherwise the script exits 2 before touching .env or calling docker.
+#
+# State: ${DEPLOY_PATH}/.deployed-image holds the last healthy set as KEY=ref lines. A legacy
+# state file with a single non-blank line containing no "=" is read as IMAGE_REF=<line>.
+# On success the whole new set is written to the state file. On failure every key of the
+# previous set is restored in .env and `up` runs again (keys only in the new set keep their new
+# value), the state file is left untouched, and the script exits 1.
 
+IMAGE_REFS_FILE="${IMAGE_REFS_FILE:-}"
+IMAGE_REF="${IMAGE_REF:-}"
 DEPLOY_PATH="${DEPLOY_PATH:?DEPLOY_PATH is required}"
-IMAGE_REF="${IMAGE_REF:?IMAGE_REF is required}"
 APP_ENV="${APP_ENV:-dev}"
 APP_VERSION="${APP_VERSION:-unknown}"
 WAIT_TIMEOUT="${WAIT_TIMEOUT:-60}"
+
+REF_LINE_PATTERN='^IMAGE_REF(_[A-Z0-9_]+)?=[^[:space:]|&]+$'
+BLANK_LINE_PATTERN='^[[:space:]]*$'
+
+# Reads KEY=ref lines from stdin, validates each, prints the non-blank lines to stdout.
+# Exits 2 (via the caller) with the offending line number on stderr when a line is invalid.
+validate_ref_lines() {
+  local line line_number=0
+  while IFS= read -r line || [ -n "${line}" ]; do
+    line_number=$((line_number + 1))
+    if [[ "${line}" =~ ${BLANK_LINE_PATTERN} ]]; then
+      continue
+    fi
+    if ! [[ "${line}" =~ ${REF_LINE_PATTERN} ]]; then
+      echo "[deploy:${APP_ENV}] ERROR: invalid image ref at line ${line_number}: expected IMAGE_REF[_NAME]=<ref> with no whitespace, '|' or '&', got: ${line}" >&2
+      return 2
+    fi
+    printf '%s\n' "${line}"
+  done
+}
+
+if [ -n "${IMAGE_REFS_FILE}" ]; then
+  if [ ! -f "${IMAGE_REFS_FILE}" ]; then
+    echo "[deploy:${APP_ENV}] ERROR: IMAGE_REFS_FILE is not a file: ${IMAGE_REFS_FILE}" >&2
+    exit 2
+  fi
+  NEW_SET="$(validate_ref_lines < "${IMAGE_REFS_FILE}")" || exit 2
+elif [ -n "${IMAGE_REF}" ]; then
+  NEW_SET="$(printf 'IMAGE_REF=%s\n' "${IMAGE_REF}" | validate_ref_lines)" || exit 2
+else
+  echo "[deploy:${APP_ENV}] ERROR: set IMAGE_REFS_FILE or IMAGE_REF" >&2
+  exit 2
+fi
+
+if [ -z "${NEW_SET}" ]; then
+  echo "[deploy:${APP_ENV}] ERROR: the image set is empty" >&2
+  exit 2
+fi
 
 cd "${DEPLOY_PATH}"
 
 STATE_FILE="${DEPLOY_PATH}/.deployed-image"
 ENV_FILE="${DEPLOY_PATH}/.env"
-PREVIOUS_IMAGE=""
+PREVIOUS_SET=""
 
 if [ -f "${STATE_FILE}" ]; then
-  PREVIOUS_IMAGE="$(cat "${STATE_FILE}")"
+  PREVIOUS_SET="$(grep -v -E "${BLANK_LINE_PATTERN}" "${STATE_FILE}" || true)"
+  if [ -n "${PREVIOUS_SET}" ] && [[ "${PREVIOUS_SET}" != *=* ]] && [[ "${PREVIOUS_SET}" != *$'\n'* ]]; then
+    PREVIOUS_SET="IMAGE_REF=${PREVIOUS_SET}"
+  fi
 fi
 
 upsert_env() {
@@ -33,17 +89,32 @@ upsert_env() {
   fi
 }
 
-echo "[deploy:${APP_ENV}] Target image: ${IMAGE_REF}"
-[ -n "${PREVIOUS_IMAGE}" ] && echo "[deploy:${APP_ENV}] Previous image: ${PREVIOUS_IMAGE}"
+upsert_env_set() {
+  local ref_set="$1" line
+  while IFS= read -r line; do
+    upsert_env "${line%%=*}" "${line#*=}"
+  done <<< "${ref_set}"
+}
 
-upsert_env "IMAGE_REF" "${IMAGE_REF}"
+sorted_lines() {
+  printf '%s\n' "$1" | sort
+}
+
+echo "[deploy:${APP_ENV}] Target images:"
+printf '  %s\n' "${NEW_SET}"
+if [ -n "${PREVIOUS_SET}" ]; then
+  echo "[deploy:${APP_ENV}] Previous images:"
+  printf '  %s\n' "${PREVIOUS_SET}"
+fi
+
+upsert_env_set "${NEW_SET}"
 upsert_env "APP_ENV" "${APP_ENV}"
 upsert_env "APP_VERSION" "${APP_VERSION}"
 
 docker compose pull
 
 if docker compose up -d --remove-orphans --wait --wait-timeout "${WAIT_TIMEOUT}"; then
-  printf '%s\n' "${IMAGE_REF}" > "${STATE_FILE}"
+  printf '%s\n' "${NEW_SET}" > "${STATE_FILE}"
   echo "[deploy:${APP_ENV}] Deployment healthy and active."
   exit 0
 fi
@@ -51,9 +122,9 @@ fi
 echo "[deploy:${APP_ENV}] ERROR: Deployment failed healthcheck!" >&2
 docker compose logs --tail=50 >&2 || true
 
-if [ -n "${PREVIOUS_IMAGE}" ] && [ "${PREVIOUS_IMAGE}" != "${IMAGE_REF}" ]; then
-  echo "[deploy:${APP_ENV}] Rolling back to previous image: ${PREVIOUS_IMAGE}" >&2
-  upsert_env "IMAGE_REF" "${PREVIOUS_IMAGE}"
+if [ -n "${PREVIOUS_SET}" ] && [ "$(sorted_lines "${PREVIOUS_SET}")" != "$(sorted_lines "${NEW_SET}")" ]; then
+  echo "[deploy:${APP_ENV}] Rolling back to previous images" >&2
+  upsert_env_set "${PREVIOUS_SET}"
   docker compose up -d --remove-orphans --wait --wait-timeout "${WAIT_TIMEOUT}" || true
 fi
 
