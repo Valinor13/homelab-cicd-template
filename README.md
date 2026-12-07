@@ -59,6 +59,7 @@ Edit `.github/workflows/ci-cd.yml` in the new app repo:
 - **`image_name`**: Defaults to `<owner>/<repo>` in lowercase. Set explicitly if you want a custom image path.
 - **`platforms`**: Defaults to `linux/amd64,linux/arm64` (x86 servers + Raspberry Pi/ARM). Set `linux/amd64` for faster single-arch builds.
 - **`dockerfile_test_target` / `test_command`**: Runs your `Dockerfile`'s `test` stage and/or any custom shell test command.
+- **`images`, `deploy_files`, `dast_compose_file`, `dast_url`**: For apps that ship several images, see [Multi-image apps](#multi-image-apps).
 
 ---
 
@@ -83,7 +84,60 @@ Each environment (`dev`, `test`, `prod`) stays safely **skipped** during CI unti
 | Environment (`dev`/`test`/`prod`) | `APP_URL` / `SMOKE_TEST_BASE_URL` | Variable (optional) | `https://dev.myapp.homelab.local` |
 | Repo (only if not `ghcr.io`) | `REGISTRY_USERNAME` / `REGISTRY_PASSWORD` | Secret | Docker Hub or self-hosted registry creds |
 
-During deployment, `deploy/deploy.sh` pulls the exact immutable `image@sha256:...` digest, runs `docker compose up -d --remove-orphans --wait`, and **automatically rolls back** to the previous digest if the container fails its healthcheck.
+During deployment, `deploy/deploy.sh` pulls the exact immutable `image@sha256:...` digests, runs `docker compose up -d --remove-orphans --wait`, and **automatically rolls back** if a container fails its healthcheck: all services roll back to the previous digest set.
+
+> **Single-image callers: re-copy `deploy/deploy.sh` from this template.** Before the multi-image change, rollback was a no-op: the pipeline passed `IMAGE_REF` in the script's environment, and `docker compose` gives the environment precedence over `.env`, so the rollback re-applied the failing ref. The fixed script unsets every `IMAGE_REF*` variable before calling compose. The workflow cannot repair an old copy of the script, and your `ci-cd.yml` and `compose.yml` need no change. See [ADR-0001](./docs/architecture/adr/0001-multi-image-pipeline.md#decision).
+
+`deploy.sh` details worth knowing:
+- Refs are limited to `[A-Za-z0-9._/:@-]` (they reach `sed` and `.env`); anything else exits 2 before any change is made.
+- `.deployed-image` records the deployed set. A single-image app keeps the bare ref it always had; multi-image apps get `KEY=ref` lines. An invalid state file prints a `WARNING` and **disables rollback for that deploy**; the deploy itself continues.
+- Tested by the `Deploy Script Tests` workflow (`.github/workflows/deploy-script-tests.yml`, runs `scripts/test-deploy.sh` with GNU and busybox `sed`).
+
+---
+
+## Multi-image apps
+
+An app that ships several images (API, web front end, ...) passes a JSON array in the `images` input. The pipeline builds and scans each image in parallel, runs DAST against the assembled stack, publishes every image, and deploys all digests together with one atomic rollback. Design and rationale: [ADR-0001](./docs/architecture/adr/0001-multi-image-pipeline.md). A runnable app: [`examples/multi-image/`](./examples/multi-image/README.md).
+
+When `images` is empty (the default) the pipeline runs in single-image mode, driven by `dockerfile`, `context`, `platforms`, `image_name` and `dockerfile_test_target`, with the compose placeholder `IMAGE_REF`.
+
+**`images` entry keys** (all values are strings):
+
+| Key | Required | Default | Meaning |
+| :--- | :---: | :--- | :--- |
+| `name` | yes | | `^[a-z0-9][a-z0-9-]*$`, unique. Drives the compose placeholder, cache scope and artifact names |
+| `dockerfile` | | `./Dockerfile` | |
+| `context` | | `.` | |
+| `target` | | last stage | Build stage to publish |
+| `test_target` | | skip | Stage run as the containerized test |
+| `build_args` | | none | Newline-separated `KEY=VALUE`, used for both the scan and publish builds |
+| `platforms` | | the `platforms` input | |
+| `image` | | `<owner>/<repo>-<name>` lowercased | Repository path without registry |
+
+**Other inputs**
+
+| Input | Meaning |
+| :--- | :--- |
+| `deploy_files` | Newline-separated repo paths (for example an edge proxy config) shipped to the host at their path relative to the `compose_file` directory. Must be relative, inside that directory, and contain no `..` |
+| `dast_compose_file` | Compose override merged over `compose_file` when the whole stack boots for DAST (CI-only settings such as dummy secrets). Multi-image only |
+| `dast_url` | URL ZAP scans, the front door of the stack. Default `http://127.0.0.1:<dast_port>`. Multi-image only |
+
+**Compose placeholders.** Each image is referenced from `compose.yml` as `IMAGE_REF_<NAME>`: the name upper-cased with `-` replaced by `_` (`api` becomes `${IMAGE_REF_API}`). Stock images (PostgreSQL, nginx) and `profiles` services need no placeholder.
+
+**Requirements and behaviour**
+- **Take the new `deploy/deploy.sh`.** A multi-image deploy fails before touching the host if the repo's `deploy/deploy.sh` has no `IMAGE_REFS_FILE` support.
+- **DAST boots the real stack in CI**, so `compose_file` (or `dast_compose_file`) must start on a runner with no host `.env`. The on-demand full pen test needs a deployed test URL (`SMOKE_TEST_BASE_URL` / `APP_URL`).
+- **Check names.** Per-image jobs are new: `Build & Scan Image (<name>)`, `Publish Image (<name>)`, `DAST (OWASP ZAP Baseline)`, `Collect Image Digests`. The aggregate job `Build, Scan & Publish Image` keeps the v1 name and runs on PRs too. **Only that aggregate check is safe to mark as required** in branch protection: the per-image `Publish Image (<name>)` legs are skipped on pull requests, so a required check with that name never reports and blocks the merge.
+- **Run-level limits.** Two calls of the reusable workflow in one caller run collide on artifact names, so use one call per workflow file. Buildx cache scopes are per image, so single-image callers lose their cache once on upgrade, and the Trivy SARIF category is now `trivy-<name>`.
+
+**Known limits**
+- Matrix legs fail fast: if one publish leg fails, mutable tags (`latest`, branch) may already have moved for other images. Digests are unaffected and nothing deploys.
+- The `IMAGE_REFS_FILE` support check on the caller's `deploy.sh` is a plain `grep`, so a comment mentioning it satisfies it.
+- Bracketed IPv6 registry hosts are rejected.
+- Rollback restores image digests, not `compose.yml` or `deploy_files`, and a service added in the failed release keeps its new ref.
+- In the example app, the edge proxy's own errors on `/api/` carry no security headers.
+
+Self-tests: `.github/workflows/self-test-single.yml` and `.github/workflows/self-test-multi.yml` call the workflow by local path, one call per file.
 
 ---
 

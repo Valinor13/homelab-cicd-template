@@ -91,7 +91,8 @@ run cannot slip past a gate.
 of scope.
 
 **Deploy.** The deploy jobs copy an `.image-refs` file (`KEY=ref` lines) to the host and run `deploy.sh` with
-`IMAGE_REFS_FILE`; single-image deploys still pass `IMAGE_REF`, so an old caller `deploy.sh` keeps working. A multi-image
+`IMAGE_REFS_FILE`; every deploy also passes `IMAGE_REF` (the first ref of the set), which an old caller `deploy.sh` reads while
+ignoring `IMAGE_REFS_FILE`, so single-image apps keep working. `IMAGE_REFS_FILE` wins when both are set. A multi-image
 deploy **fails before touching the host** if the caller's `deploy/deploy.sh` does not support `IMAGE_REFS_FILE`. A new
 `deploy_files` input (newline-separated repo paths) ships extra files such as an edge config, placed under the deploy path at
 their path relative to the compose file's directory.
@@ -102,7 +103,8 @@ ref (the pre-existing format), so an older `deploy.sh` can still read it after a
 previous set, never just one. **`deploy.sh` unsets every `IMAGE_REF*` variable from its own environment before calling
 compose**: compose gives the shell environment precedence over `.env`, and the workflow passes `IMAGE_REF` on the command
 line, so without the unset a rollback re-applies the failing ref. (This bug predates multi-image support: rollback was a no-op.)
-Refs must match `^[A-Za-z0-9._/:@-]+$` (they reach `sed` and `.env`); anything else is rejected before any change.
+Refs must match `^[A-Za-z0-9._/:@-]+$` (they reach `sed` and `.env`); anything else is rejected before any change (exit 2). A state
+file that fails the same validation prints a `WARNING` and disables rollback for that deploy; the deploy itself continues.
 
 **Versioning.** Backward compatible: proposed as `v1.1.0`, moving `v1`.
 
@@ -114,7 +116,11 @@ Refs must match `^[A-Za-z0-9._/:@-]+$` (they reach `sed` and `.env`); anything e
 - Single-image code scanning: the Trivy SARIF category is now `trivy-<name>`, so alerts from the old category go stale once.
 - Per-image Buildx cache scopes (`scope=<name>`): single-image callers lose their cache once on upgrade. Without per-image
   scopes, parallel legs evict each other's cache.
-- Multi-image apps must take the new `deploy/deploy.sh` from the template; the pipeline refuses to deploy with an old one.
+- Multi-image apps must take the new `deploy/deploy.sh` from the template; the pipeline refuses to deploy with an old one (the
+  check is a plain `grep` for `IMAGE_REFS_FILE`, so a comment containing it passes).
+- **Single-image callers must re-copy `deploy/deploy.sh` to get a working rollback.** `deploy.sh` lives in each caller's repo and the
+  workflow cannot fix an old copy, which still lets the shell's `IMAGE_REF` override `.env` on rollback. Their `ci-cd.yml` and
+  `compose.yml` need no change.
 - Multi-image DAST boots the real compose stack in CI, so the compose file must start on a runner with no host `.env`:
   required secrets need CI-safe defaults or a `dast_compose_file` override.
 - The on-demand full active pen test needs a deployed test URL (`SMOKE_TEST_BASE_URL` / `APP_URL`) for multi-image apps; the
