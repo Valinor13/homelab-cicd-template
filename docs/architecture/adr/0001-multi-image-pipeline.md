@@ -35,9 +35,9 @@ Constraints:
 
 ### 2. One code path or two
 1. **One path: single-image is a list of one (Recommended).** When `images` is empty, the legacy inputs are normalised into a
-   one-entry list with placeholder `IMAGE_REF`. Every fix lands once. Cons: matrix job names gain a suffix
-   (`Build & Scan Image` becomes `Build & Scan Image (app)`), so a caller whose branch protection requires the old check name
-   must update it.
+   one-entry list with placeholder `IMAGE_REF`. Every fix lands once. Cons: the old single job `Build, Scan & Publish Image`
+   splits into matrix jobs with new names (`Build & Scan Image (app)`, `Publish Image (app)`). Mitigated: a final aggregate
+   job keeps the exact old name, so branch protection that requires it keeps working (see Decision, "Check names").
 2. **Parallel single and multi jobs gated on `images`.** Check names unchanged. Cons: duplicates ~400 lines of security-gate
    logic that will drift.
 
@@ -81,6 +81,11 @@ references that image's placeholder.
 ZAP against one front-door URL) → `publish` (matrix: multi-arch push with SBOM, provenance and attestation, digest written to
 an artifact) → `collect` (merge digests into `IMAGE_REFS`) → deploy jobs.
 
+**Check names.** A final job named exactly `Build, Scan & Publish Image` (the pre-split name) succeeds only when every
+build-and-scan leg succeeded, DAST succeeded (or was disabled by `enable_dast: false`), and, on non-PR events, `collect`
+succeeded. It runs on PRs too, so a required check keeps reporting. Jobs use `!cancelled()`, never `always()`, so a cancelled
+run cannot slip past a gate.
+
 **DAST target.** One URL: the front door (edge proxy or web). New inputs `dast_compose_file` (optional override merged over
 `compose_file` for CI-only settings) and `dast_url` (default `http://127.0.0.1:<dast_port>`). Scanning every container is out
 of scope.
@@ -91,13 +96,22 @@ deploy **fails before touching the host** if the caller's `deploy/deploy.sh` doe
 `deploy_files` input (newline-separated repo paths) ships extra files such as an edge config, placed under the deploy path at
 their path relative to the compose file's directory.
 
-**Atomic rollback.** `.deployed-image` becomes a set of `KEY=ref` lines (a legacy single bare ref is read as
-`IMAGE_REF=<ref>`). A failed `up --wait` rolls back **every** service to the previous set, never just one.
+**Atomic rollback.** `.deployed-image` holds the deployed set. A set that is exactly `{IMAGE_REF}` is written as the bare
+ref (the pre-existing format), so an older `deploy.sh` can still read it after a downgrade; any other set is written as
+`KEY=ref` lines. A bare-ref file is read as `IMAGE_REF=<ref>`. A failed `up --wait` rolls back **every** service to the
+previous set, never just one. **`deploy.sh` unsets every `IMAGE_REF*` variable from its own environment before calling
+compose**: compose gives the shell environment precedence over `.env`, and the workflow passes `IMAGE_REF` on the command
+line, so without the unset a rollback re-applies the failing ref. (This bug predates multi-image support: rollback was a no-op.)
+Refs must match `^[A-Za-z0-9._/:@-]+$` (they reach `sed` and `.env`); anything else is rejected before any change.
 
 **Versioning.** Backward compatible: proposed as `v1.1.0`, moving `v1`.
 
 ## Consequences
-- **Check names change** for matrix jobs (`… (app)` suffix). Callers requiring the old names in branch protection must update.
+- New check names appear (`Build & Scan Image (<name>)`, `DAST (OWASP ZAP Baseline)`, `Publish Image (<name>)`,
+  `Collect Image Digests`); the old `Build, Scan & Publish Image` check is kept by the aggregate job.
+- Matrix legs keep GitHub's default fail-fast. If one publish leg fails, mutable tags (`latest`, branch) may already have moved
+  for the other images; digests are unaffected and nothing deploys, because `collect` requires every image.
+- Single-image code scanning: the Trivy SARIF category is now `trivy-<name>`, so alerts from the old category go stale once.
 - Per-image Buildx cache scopes (`scope=<name>`): single-image callers lose their cache once on upgrade. Without per-image
   scopes, parallel legs evict each other's cache.
 - Multi-image apps must take the new `deploy/deploy.sh` from the template; the pipeline refuses to deploy with an old one.
