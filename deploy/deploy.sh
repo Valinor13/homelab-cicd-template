@@ -85,8 +85,7 @@ if [ -f "${STATE_FILE}" ]; then
   if [ -n "${PREVIOUS_SET}" ] && [[ "${PREVIOUS_SET}" != *=* ]] && [[ "${PREVIOUS_SET}" != *$'\n'* ]]; then
     PREVIOUS_SET="IMAGE_REF=${PREVIOUS_SET}"
   fi
-  if [ -n "${PREVIOUS_SET}" ] && ! PREVIOUS_SET="$(printf '%s
-' "${PREVIOUS_SET}" | validate_ref_lines 2>/dev/null)"; then
+  if [ -n "${PREVIOUS_SET}" ] && ! PREVIOUS_SET="$(printf '%s\n' "${PREVIOUS_SET}" | validate_ref_lines 2>/dev/null)"; then
     echo "[deploy:${APP_ENV}] WARNING: ignoring invalid state file ${STATE_FILE}; rollback is disabled for this deploy" >&2
     PREVIOUS_SET=""
   fi

@@ -283,9 +283,7 @@ finish_case "18 mixed set keeps KEY=ref state format"
 # 19
 for foreign_line in 'WAIT_TIMEOUT=5' 'PATH=/x'; do
   begin_case
-  printf '%s
-IMAGE_REF=reg/app@sha256:old
-' "${foreign_line}" > "${DEPLOY_DIR}/.deployed-image"
+  printf '%s\nIMAGE_REF=reg/app@sha256:old\n' "${foreign_line}" > "${DEPLOY_DIR}/.deployed-image"
   fail_next_ups 1
   run_deploy IMAGE_REF=reg/app@sha256:new
   expect "exit 1" [ "${EXIT_CODE}" -eq 1 ]
@@ -296,9 +294,7 @@ IMAGE_REF=reg/app@sha256:old
   finish_case "19 invalid state file ignored on failure: ${foreign_line}"
 
   begin_case
-  printf '%s
-IMAGE_REF=reg/app@sha256:old
-' "${foreign_line}" > "${DEPLOY_DIR}/.deployed-image"
+  printf '%s\nIMAGE_REF=reg/app@sha256:old\n' "${foreign_line}" > "${DEPLOY_DIR}/.deployed-image"
   run_deploy IMAGE_REF=reg/app@sha256:new
   expect "exit 0" [ "${EXIT_CODE}" -eq 0 ]
   expect "state overwritten" [ "$(cat "${DEPLOY_DIR}/.deployed-image")" = "reg/app@sha256:new" ]
