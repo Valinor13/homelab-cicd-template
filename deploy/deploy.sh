@@ -202,11 +202,17 @@ derive_project_name() {
 }
 
 # Prints the compose project label of the first container started from this directory, if any.
+# Both the logical and the physical path are tried: a stack started by hand through the other
+# spelling of a symlinked DEPLOY_PATH must still count as existing, or it would be renamed.
 existing_project_name() {
-  { docker ps -a --filter "label=com.docker.compose.project.working_dir=$(pwd)" --format '{{.Label "com.docker.compose.project"}}' 2>/dev/null || true; } | { grep -m 1 . || true; }
+  local directory
+  for directory in "$(pwd)" "$(pwd -P)"; do
+    { docker ps -a --filter "label=com.docker.compose.project.working_dir=${directory}" --format '{{.Label "com.docker.compose.project"}}' 2>/dev/null || true; }
+  done | { grep -m 1 . || true; }
 }
 
-if ! grep -q '^COMPOSE_PROJECT_NAME=' "${ENV_FILE}" 2>/dev/null   && ! grep -qE '^name:' "${DEPLOY_PATH}/compose.yml" 2>/dev/null; then
+if ! grep -q '^COMPOSE_PROJECT_NAME=' "${ENV_FILE}" 2>/dev/null \
+  && ! grep -qE '^name:' "${DEPLOY_PATH}/compose.yml" 2>/dev/null; then
   CURRENT_PROJECT_NAME="$(existing_project_name)"
   if [ -f "${STATE_FILE}" ] || [ -n "${CURRENT_PROJECT_NAME}" ]; then
     echo "[deploy:${APP_ENV}] NOTICE: the compose project name follows the directory name. To keep it and silence this notice, add COMPOSE_PROJECT_NAME=${CURRENT_PROJECT_NAME:-<directory name>} to .env. Renaming a project starts it with new, empty named volumes (volumes are prefixed with the project name), so copy volume data first."
@@ -222,6 +228,10 @@ if ! grep -q '^COMPOSE_PROJECT_NAME=' "${ENV_FILE}" 2>/dev/null   && ! grep -qE 
 fi
 
 PREVIOUS_APP_VERSION="$({ sed -n 's/^APP_VERSION=//p' "${ENV_FILE}" 2>/dev/null || true; } | tail -n 1)"
+# A hand-edited or pre-allow-list .env may hold characters that would corrupt the sed replacement in upsert_env.
+if ! [[ "${PREVIOUS_APP_VERSION}" =~ ${APP_VERSION_PATTERN} ]]; then
+  PREVIOUS_APP_VERSION=""
+fi
 
 upsert_env_set "${NEW_SET}"
 upsert_env "APP_ENV" "${APP_ENV}"

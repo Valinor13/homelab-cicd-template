@@ -128,7 +128,8 @@ gives three options: keep the current name in `COMPOSE_PROJECT_NAME`, copy the v
 `cancel-in-progress: false`, so two runs never deploy to one environment at once; GitHub keeps only the newest pending run, so
 the newest wins, and tag and branch deploys to one environment queue behind each other. On the host `deploy.sh` also takes an
 `flock` on `${DEPLOY_PATH}/.deploy.lock` (wait `LOCK_TIMEOUT`, default 300 s; timeout exits 1; no `flock` means a `WARNING` and
-no lock), which covers a manual run overlapping a pipeline run. The lock file is never deleted, since deleting it races with
+no lock). The lock serialises the `.env` edits and the `compose up`, not the files the pipeline copies to the host
+beforehand: a pipeline run can still replace `compose.yml` or a deploy file while a manual run holds the lock. The lock file is never deleted, since deleting it races with
 the next locker.
 
 **Input allow-lists.** `APP_ENV` and the `*_environment` inputs match `^[A-Za-z0-9._-]+$`, `APP_VERSION` matches
@@ -154,8 +155,9 @@ compose**: compose gives the shell environment precedence over `.env`, and the w
 line, so without the unset a rollback re-applies the failing ref. (This bug predates multi-image support: rollback was a no-op.)
 Refs must match `^[A-Za-z0-9._/:@-]+$` (they reach `sed` and `.env`); anything else is rejected before any change (exit 2). A state
 file that fails the same validation prints a `WARNING` and disables rollback for that deploy; the deploy itself continues.
-Rollback restores `APP_VERSION` in `.env` as well as the image set, so a manual `compose up` after a rollback reports the
-version that is running; `DEPLOY_FILES_SHA` is not restored.
+A rollback restores `APP_VERSION` in `.env` as well as the image set, so a manual `compose up` after a rollback reports the
+version that is running; `DEPLOY_FILES_SHA` is not restored. A failed deploy that does not roll back (no valid previous set,
+or an unchanged set) leaves the new `APP_VERSION` in `.env`. A previous `APP_VERSION` outside the allow-list is not restored.
 
 **Versioning.** Backward compatible: proposed as `v1.1.0`, moving `v1`.
 

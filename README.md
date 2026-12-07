@@ -101,7 +101,7 @@ Do not use `docker compose down` followed by a rename as a shortcut: it leaves t
 - `.deployed-image` records the deployed set. A single-image app keeps the bare ref it always had; multi-image apps get `KEY=ref` lines. An invalid state file prints a `WARNING` and **disables rollback for that deploy**; the deploy itself continues.
 - **Deploy lock.** `deploy.sh` takes an exclusive `flock` on `${DEPLOY_PATH}/.deploy.lock` before it reads any state and waits up to `LOCK_TIMEOUT` seconds (optional, positive integer, default `300`); on a timeout it exits 1. Without `flock` on the host it logs a `WARNING` and deploys without a lock. The lock file is never deleted. The workflow also serialises deploys per environment: each deploy job uses the concurrency group `deploy-<repository>-<environment name>` with `cancel-in-progress: false`, so two runs never deploy to one environment at once, only the newest pending run is kept, and tag and branch deploys to the same environment queue behind each other.
 - **Allowed characters.** `APP_ENV` (the environment name) must match `^[A-Za-z0-9._-]+$`, `APP_VERSION` must match `^[A-Za-z0-9._+-]+$`, and a mismatch exits 2 before any change. In the workflow, `dev_environment`, `test_environment` and `prod_environment` must match `^[A-Za-z0-9._-]+$`; a release **tag** that does not match the `APP_VERSION` pattern fails the run (`Tag '<tag>' cannot be used as APP_VERSION`); a **branch** name has each character outside `[A-Za-z0-9._-]` replaced with `-` in the derived version; and `DEPLOY_PATH` must be an absolute path without a single quote.
-- **Rollback.** A failed `--wait` restores every previous image ref and also the previous `APP_VERSION` in `.env`. `DEPLOY_FILES_SHA` is not rolled back.
+- **Rollback.** When a failed `--wait` triggers a rollback (a valid previous set exists and differs from the new one), `deploy.sh` restores every previous image ref and also the previous `APP_VERSION` in `.env`. A failed deploy with no rollback (first deploy, unchanged set, invalid state file) leaves the new values in `.env`. `DEPLOY_FILES_SHA` is never rolled back.
 - Tested by the `Deploy Script Tests` workflow (`.github/workflows/deploy-script-tests.yml`, runs `scripts/test-deploy.sh` with GNU and busybox `sed`).
 
 ---
@@ -140,14 +140,15 @@ When `images` is empty (the default) the pipeline runs in single-image mode, dri
 **Build-time secrets (`BUILD_SECRETS`).** An optional `workflow_call` secret. Format: one `id=value` per line. The pipeline passes it to BuildKit for every build (the containerized test target, the scan build and the publish build), so a Dockerfile can read a secret without it entering the image:
 
 ```dockerfile
-RUN --mount=type=secret,id=npm_token     NPM_TOKEN="$(cat /run/secrets/npm_token)" npm ci
+RUN --mount=type=secret,id=npm_token \
+    NPM_TOKEN="$(cat /run/secrets/npm_token)" npm ci
 ```
 
 ```
 npm_token=<value>
 ```
 
-Set it as a repository or environment secret named `BUILD_SECRETS`; a caller with `secrets: inherit` gets it with no change to `ci-cd.yml`, otherwise forward it (`secrets: { BUILD_SECRETS: ${{ secrets.BUILD_SECRETS }} }`). **Every image receives the same set** (there is no per-image secret). The values are mounted only for the `RUN` that asks for them and are never recorded in the image history or the provenance attestation. This is the only safe route for credentials: `build_args` are recorded, so keep credentials out of them.
+Set it as a repository or environment secret named `BUILD_SECRETS`; a caller with `secrets: inherit` gets it with no change to `ci-cd.yml`, otherwise forward it (`secrets: { BUILD_SECRETS: ${{ secrets.BUILD_SECRETS }} }`). **Every image receives the same set** (there is no per-image secret). The values are mounted only for the `RUN` that asks for them and are never recorded in the image history or the provenance attestation. This is the only safe route for credentials: `build_args` are recorded, so keep credentials out of them. **Pull requests from branches of the same repository build with the secrets too**, so anyone who can push a branch can read them by editing a Dockerfile; pull requests from forks get an empty value. Use a read-only, narrowly scoped token.
 
 **Registry login for build and DAST.** `build-and-scan` and `dast` log in to the registry when credentials are available: `registry` is `ghcr.io` (the job token is used; both jobs request `packages: read`), or the `REGISTRY_PASSWORD` secret is set. That lets a build pull a private base image and the DAST stack pull a private image. With no credentials (for example a pull request from a fork on `docker.io`) the login is skipped and the build runs as before.
 
