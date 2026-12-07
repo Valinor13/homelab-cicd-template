@@ -18,12 +18,16 @@ set -euo pipefail
 # can still read). A state file with a single non-blank line containing no "=" is read as
 # IMAGE_REF=<line>.
 #
-# The script unsets IMAGE_REF and every key of the new and previous sets from its own environment
-# before calling docker: compose gives shell variables precedence over .env, so a leaked
-# IMAGE_REF would make the rollback `up` re-apply the failing ref.
 # On success the whole new set is written to the state file. On failure every key of the
 # previous set is restored in .env and `up` runs again (keys only in the new set keep their new
 # value), the state file is left untouched, and the script exits 1.
+#
+# The previous set is validated like the new one. If the state file is invalid, the script prints a
+# WARNING, ignores it, and deploys with rollback disabled (it never exits for this reason).
+#
+# The script unsets IMAGE_REFS_FILE and every IMAGE_REF* variable from its own environment before
+# calling docker: compose gives shell variables precedence over .env, so a leaked IMAGE_REF* would
+# make the rollback `up` re-apply the failing ref.
 
 IMAGE_REFS_FILE="${IMAGE_REFS_FILE:-}"
 IMAGE_REF="${IMAGE_REF:-}"
@@ -81,21 +85,20 @@ if [ -f "${STATE_FILE}" ]; then
   if [ -n "${PREVIOUS_SET}" ] && [[ "${PREVIOUS_SET}" != *=* ]] && [[ "${PREVIOUS_SET}" != *$'\n'* ]]; then
     PREVIOUS_SET="IMAGE_REF=${PREVIOUS_SET}"
   fi
+  if [ -n "${PREVIOUS_SET}" ] && ! PREVIOUS_SET="$(printf '%s
+' "${PREVIOUS_SET}" | validate_ref_lines 2>/dev/null)"; then
+    echo "[deploy:${APP_ENV}] WARNING: ignoring invalid state file ${STATE_FILE}; rollback is disabled for this deploy" >&2
+    PREVIOUS_SET=""
+  fi
 fi
 
-# Removes the given sets' keys (and IMAGE_REF) from the environment so `.env` alone decides.
+# Removes IMAGE_REFS_FILE and every IMAGE_REF* variable from the environment so `.env` alone decides.
 unset_ref_variables() {
-  local ref_set line
-  unset IMAGE_REF IMAGE_REFS_FILE
-  for ref_set in "$@"; do
-    while IFS= read -r line; do
-      if [ -n "${line}" ]; then
-        # The previous set is not validated; a malformed key must not abort the deploy.
-        unset "${line%%=*}" 2>/dev/null || true
-      fi
-    done <<< "${ref_set}"
+  local name
+  unset IMAGE_REFS_FILE
+  for name in ${!IMAGE_REF@}; do
+    unset "${name}"
   done
-  return 0
 }
 
 upsert_env() {
@@ -132,7 +135,7 @@ upsert_env_set "${NEW_SET}"
 upsert_env "APP_ENV" "${APP_ENV}"
 upsert_env "APP_VERSION" "${APP_VERSION}"
 
-unset_ref_variables "${NEW_SET}" "${PREVIOUS_SET}"
+unset_ref_variables
 
 docker compose pull
 

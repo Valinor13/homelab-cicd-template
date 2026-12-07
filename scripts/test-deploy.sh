@@ -56,8 +56,11 @@ run_deploy() {
     bash "${DEPLOY_SCRIPT}" > "${CASE_DIR}/out.log" 2>&1 || EXIT_CODE=$?
 }
 
-# docker_saw_no_ref_variables: no `compose up` ran with an IMAGE_REF* variable in docker's environment.
-docker_saw_no_ref_variables() { ! grep -q '^IMAGE_REF' "${DOCKER_ENV_LOG}"; }
+# docker_saw_no_ref_variables: at least one `compose up` was recorded and none ran with an
+# IMAGE_REF* variable in docker's environment.
+docker_saw_no_ref_variables() {
+  grep -q '^up$' "${DOCKER_ENV_LOG}" && ! grep -q '^IMAGE_REF' "${DOCKER_ENV_LOG}"
+}
 
 up_count() { grep -c '^compose up' "${DOCKER_LOG}" || true; }
 
@@ -236,6 +239,71 @@ run_deploy IMAGE_REFS_FILE="${CASE_DIR}/refs"
 expect "exit 0" [ "${EXIT_CODE}" -eq 0 ]
 has_line "${DEPLOY_DIR}/.deployed-image" "IMAGE_REF_API=reg/api@sha256:a1"; check "single named key keeps KEY=ref format" $?
 finish_case "14 single named key state format"
+
+# 15
+begin_case
+run_deploy IMAGE_REFS_FILE=/dev/null
+expect "exit 2 for an empty set" [ "${EXIT_CODE}" -eq 2 ]
+expect "docker never called" [ ! -s "${DOCKER_LOG}" ]
+finish_case "15 empty refs file rejected"
+
+# 16
+begin_case
+run_deploy IMAGE_REF=reg/app@sha256:aaa IMAGE_REF_OTHER=ambient
+expect "exit 0" [ "${EXIT_CODE}" -eq 0 ]
+expect "docker saw no IMAGE_REF variables despite an unrelated ambient one" docker_saw_no_ref_variables
+finish_case "16 ambient IMAGE_REF_OTHER unset"
+
+# 17
+begin_case
+printf 'IMAGE_REF_API=reg/api@sha256:a1
+IMAGE_REF_OLD=reg/old@sha256:o1
+' > "${DEPLOY_DIR}/.deployed-image"
+printf 'IMAGE_REF_API=reg/api@sha256:a2
+' > "${CASE_DIR}/refs"
+fail_next_ups 1
+run_deploy IMAGE_REFS_FILE="${CASE_DIR}/refs" IMAGE_REF_OLD=leak
+expect "exit 1" [ "${EXIT_CODE}" -eq 1 ]
+expect "second up called" [ "$(up_count)" -eq 2 ]
+expect "docker saw no IMAGE_REF variables on either up" docker_saw_no_ref_variables
+has_line "${DEPLOY_DIR}/.env" "IMAGE_REF_OLD=reg/old@sha256:o1"; check ".env has previous IMAGE_REF_OLD" $?
+finish_case "17 rollback up does not see a leaked key of the previous set"
+
+# 18
+begin_case
+printf 'IMAGE_REF=reg/a@sha256:1
+IMAGE_REF_WEB=reg/w@sha256:2
+' > "${CASE_DIR}/refs"
+run_deploy IMAGE_REFS_FILE="${CASE_DIR}/refs"
+expect "exit 0" [ "${EXIT_CODE}" -eq 0 ]
+expect "state is exactly the two KEY=ref lines" [ "$(sort "${DEPLOY_DIR}/.deployed-image")" = "$(printf 'IMAGE_REF=reg/a@sha256:1
+IMAGE_REF_WEB=reg/w@sha256:2')" ]
+finish_case "18 mixed set keeps KEY=ref state format"
+
+# 19
+for foreign_line in 'WAIT_TIMEOUT=5' 'PATH=/x'; do
+  begin_case
+  printf '%s
+IMAGE_REF=reg/app@sha256:old
+' "${foreign_line}" > "${DEPLOY_DIR}/.deployed-image"
+  fail_next_ups 1
+  run_deploy IMAGE_REF=reg/app@sha256:new
+  expect "exit 1" [ "${EXIT_CODE}" -eq 1 ]
+  expect "warning on stderr" grep -q 'WARNING: ignoring invalid state file' "${CASE_DIR}/out.log"
+  expect "exactly one up" [ "$(up_count)" -eq 1 ]
+  expect ".env has no WAIT_TIMEOUT key" [ -z "$(grep '^WAIT_TIMEOUT=' "${DEPLOY_DIR}/.env" || true)" ]
+  expect ".env has no PATH key" [ -z "$(grep '^PATH=' "${DEPLOY_DIR}/.env" || true)" ]
+  finish_case "19 invalid state file ignored on failure: ${foreign_line}"
+
+  begin_case
+  printf '%s
+IMAGE_REF=reg/app@sha256:old
+' "${foreign_line}" > "${DEPLOY_DIR}/.deployed-image"
+  run_deploy IMAGE_REF=reg/app@sha256:new
+  expect "exit 0" [ "${EXIT_CODE}" -eq 0 ]
+  expect "state overwritten" [ "$(cat "${DEPLOY_DIR}/.deployed-image")" = "reg/app@sha256:new" ]
+  finish_case "19 invalid state file ignored on success: ${foreign_line}"
+done
 
 if [ "${FAILED_CASES}" -ne 0 ]; then
   echo "${FAILED_CASES} case(s) failed"

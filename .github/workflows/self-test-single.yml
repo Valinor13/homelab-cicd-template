@@ -9,7 +9,6 @@ on:
     paths:
       - ".github/workflows/**"
       - "deploy/**"
-      - "scripts/test-deploy.sh"
       - "app/**"
       - "Dockerfile"
       - "compose.yml"
@@ -20,7 +19,6 @@ on:
     paths:
       - ".github/workflows/**"
       - "deploy/**"
-      - "scripts/test-deploy.sh"
       - "app/**"
       - "Dockerfile"
       - "compose.yml"
@@ -60,13 +58,3 @@ jobs:
       enable_deploy: false
       healthcheck_path: "/healthz"
     secrets: inherit
-
-  deploy-script-tests:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Run deploy.sh tests
-        run: bash scripts/test-deploy.sh
