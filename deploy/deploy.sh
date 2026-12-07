@@ -10,11 +10,17 @@ set -euo pipefail
 #                     One of the two is required. If both are set, IMAGE_REFS_FILE wins.
 # Optional env vars: APP_ENV (default dev), APP_VERSION (default unknown), WAIT_TIMEOUT (default 60)
 #
-# Every non-blank line of the set must match ^IMAGE_REF(_[A-Z0-9_]+)?=[^[:space:]|&]+$ and the
+# Every non-blank line of the set must match ^IMAGE_REF(_[A-Z0-9_]+)?=[A-Za-z0-9._/:@-]+$ and the
 # set must not be empty; otherwise the script exits 2 before touching .env or calling docker.
 #
-# State: ${DEPLOY_PATH}/.deployed-image holds the last healthy set as KEY=ref lines. A legacy
-# state file with a single non-blank line containing no "=" is read as IMAGE_REF=<line>.
+# State: ${DEPLOY_PATH}/.deployed-image holds the last healthy set as KEY=ref lines, except that a
+# set of exactly one IMAGE_REF key is written as the bare ref (the legacy format an old deploy.sh
+# can still read). A state file with a single non-blank line containing no "=" is read as
+# IMAGE_REF=<line>.
+#
+# The script unsets IMAGE_REF and every key of the new and previous sets from its own environment
+# before calling docker: compose gives shell variables precedence over .env, so a leaked
+# IMAGE_REF would make the rollback `up` re-apply the failing ref.
 # On success the whole new set is written to the state file. On failure every key of the
 # previous set is restored in .env and `up` runs again (keys only in the new set keep their new
 # value), the state file is left untouched, and the script exits 1.
@@ -26,7 +32,7 @@ APP_ENV="${APP_ENV:-dev}"
 APP_VERSION="${APP_VERSION:-unknown}"
 WAIT_TIMEOUT="${WAIT_TIMEOUT:-60}"
 
-REF_LINE_PATTERN='^IMAGE_REF(_[A-Z0-9_]+)?=[^[:space:]|&]+$'
+REF_LINE_PATTERN='^IMAGE_REF(_[A-Z0-9_]+)?=[A-Za-z0-9._/:@-]+$'
 BLANK_LINE_PATTERN='^[[:space:]]*$'
 
 # Reads KEY=ref lines from stdin, validates each, prints the non-blank lines to stdout.
@@ -39,7 +45,7 @@ validate_ref_lines() {
       continue
     fi
     if ! [[ "${line}" =~ ${REF_LINE_PATTERN} ]]; then
-      echo "[deploy:${APP_ENV}] ERROR: invalid image ref at line ${line_number}: expected IMAGE_REF[_NAME]=<ref> with no whitespace, '|' or '&', got: ${line}" >&2
+      echo "[deploy:${APP_ENV}] ERROR: invalid image ref at line ${line_number}: expected IMAGE_REF[_NAME]=<ref> with a ref made only of A-Za-z0-9._/:@-, got: ${line}" >&2
       return 2
     fi
     printf '%s\n' "${line}"
@@ -77,6 +83,21 @@ if [ -f "${STATE_FILE}" ]; then
   fi
 fi
 
+# Removes the given sets' keys (and IMAGE_REF) from the environment so `.env` alone decides.
+unset_ref_variables() {
+  local ref_set line
+  unset IMAGE_REF IMAGE_REFS_FILE
+  for ref_set in "$@"; do
+    while IFS= read -r line; do
+      if [ -n "${line}" ]; then
+        # The previous set is not validated; a malformed key must not abort the deploy.
+        unset "${line%%=*}" 2>/dev/null || true
+      fi
+    done <<< "${ref_set}"
+  done
+  return 0
+}
+
 upsert_env() {
   local key="$1"
   local val="$2"
@@ -111,10 +132,16 @@ upsert_env_set "${NEW_SET}"
 upsert_env "APP_ENV" "${APP_ENV}"
 upsert_env "APP_VERSION" "${APP_VERSION}"
 
+unset_ref_variables "${NEW_SET}" "${PREVIOUS_SET}"
+
 docker compose pull
 
 if docker compose up -d --remove-orphans --wait --wait-timeout "${WAIT_TIMEOUT}"; then
-  printf '%s\n' "${NEW_SET}" > "${STATE_FILE}"
+  if [[ "${NEW_SET}" == IMAGE_REF=* ]] && [[ "${NEW_SET}" != *$'\n'* ]]; then
+    printf '%s\n' "${NEW_SET#IMAGE_REF=}" > "${STATE_FILE}"
+  else
+    printf '%s\n' "${NEW_SET}" > "${STATE_FILE}"
+  fi
   echo "[deploy:${APP_ENV}] Deployment healthy and active."
   exit 0
 fi

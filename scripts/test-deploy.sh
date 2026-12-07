@@ -13,6 +13,7 @@ DEPLOY_DIR=""
 FAKE_BIN=""
 DOCKER_LOG=""
 FAIL_UPS_FILE=""
+DOCKER_ENV_LOG=""
 EXIT_CODE=0
 
 new_case() {
@@ -21,13 +22,17 @@ new_case() {
   FAKE_BIN="${CASE_DIR}/bin"
   DOCKER_LOG="${CASE_DIR}/docker.log"
   FAIL_UPS_FILE="${CASE_DIR}/fail-ups"
+  DOCKER_ENV_LOG="${CASE_DIR}/docker-env.log"
   mkdir -p "${DEPLOY_DIR}" "${FAKE_BIN}"
   : > "${DOCKER_LOG}"
+  : > "${DOCKER_ENV_LOG}"
   echo 0 > "${FAIL_UPS_FILE}"
   cat > "${FAKE_BIN}/docker" <<'FAKE'
 #!/usr/bin/env bash
 echo "$*" >> "${FAKE_DOCKER_LOG}"
 if [ "${1:-}" = "compose" ] && [ "${2:-}" = "up" ]; then
+  # Record the IMAGE_REF* variables docker itself inherits: compose prefers them over .env.
+  { echo "up"; env | grep '^IMAGE_REF' || true; } >> "${FAKE_DOCKER_ENV_LOG}"
   remaining="$(cat "${FAKE_FAIL_UPS_FILE}")"
   if [ "${remaining}" -gt 0 ]; then
     echo $((remaining - 1)) > "${FAKE_FAIL_UPS_FILE}"
@@ -46,10 +51,13 @@ fail_next_ups() { echo "$1" > "${FAIL_UPS_FILE}"; }
 run_deploy() {
   EXIT_CODE=0
   env -u IMAGE_REF -u IMAGE_REFS_FILE \
-    PATH="${FAKE_BIN}:${PATH}" FAKE_DOCKER_LOG="${DOCKER_LOG}" FAKE_FAIL_UPS_FILE="${FAIL_UPS_FILE}" \
+    PATH="${FAKE_BIN}:${PATH}" FAKE_DOCKER_LOG="${DOCKER_LOG}" FAKE_DOCKER_ENV_LOG="${DOCKER_ENV_LOG}" FAKE_FAIL_UPS_FILE="${FAIL_UPS_FILE}" \
     DEPLOY_PATH="${DEPLOY_DIR}" WAIT_TIMEOUT=5 "$@" \
     bash "${DEPLOY_SCRIPT}" > "${CASE_DIR}/out.log" 2>&1 || EXIT_CODE=$?
 }
+
+# docker_saw_no_ref_variables: no `compose up` ran with an IMAGE_REF* variable in docker's environment.
+docker_saw_no_ref_variables() { ! grep -q '^IMAGE_REF' "${DOCKER_ENV_LOG}"; }
 
 up_count() { grep -c '^compose up' "${DOCKER_LOG}" || true; }
 
@@ -93,7 +101,8 @@ run_deploy IMAGE_REF=reg/app@sha256:aaa APP_ENV=test APP_VERSION=1.0.0
 expect "exit 0" [ "${EXIT_CODE}" -eq 0 ]
 has_line "${DEPLOY_DIR}/.env" "IMAGE_REF=reg/app@sha256:aaa"; check ".env has IMAGE_REF" $?
 has_line "${DEPLOY_DIR}/.env" "APP_VERSION=1.0.0"; check ".env has APP_VERSION" $?
-has_line "${DEPLOY_DIR}/.deployed-image" "IMAGE_REF=reg/app@sha256:aaa"; check "state has IMAGE_REF" $?
+expect "state is the bare ref" [ "$(cat "${DEPLOY_DIR}/.deployed-image")" = "reg/app@sha256:aaa" ]
+expect "docker saw no IMAGE_REF variables" docker_saw_no_ref_variables
 finish_case "1 single ref first deploy"
 
 # 2
@@ -105,6 +114,7 @@ expect "exit 1" [ "${EXIT_CODE}" -eq 1 ]
 has_line "${DEPLOY_DIR}/.env" "IMAGE_REF=reg/app@sha256:old"; check ".env restored to legacy ref" $?
 expect "second up called" [ "$(up_count)" -eq 2 ]
 expect "state unchanged" [ "$(cat "${DEPLOY_DIR}/.deployed-image")" = "reg/app@sha256:old" ]
+expect "docker saw no IMAGE_REF variables on either up" docker_saw_no_ref_variables
 finish_case "2 legacy state rollback"
 
 # 3
@@ -123,8 +133,9 @@ begin_case
 printf 'IMAGE_REF_API=reg/api@sha256:a1\nIMAGE_REF_WEB=reg/web@sha256:w1\n' > "${DEPLOY_DIR}/.deployed-image"
 printf 'IMAGE_REF_API=reg/api@sha256:a2\nIMAGE_REF_WEB=reg/web@sha256:w2\n' > "${CASE_DIR}/refs"
 fail_next_ups 1
-run_deploy IMAGE_REFS_FILE="${CASE_DIR}/refs"
+run_deploy IMAGE_REFS_FILE="${CASE_DIR}/refs" IMAGE_REF_API=reg/api@sha256:ambient
 expect "exit 1" [ "${EXIT_CODE}" -eq 1 ]
+expect "docker saw no IMAGE_REF variables despite an ambient one" docker_saw_no_ref_variables
 has_line "${DEPLOY_DIR}/.env" "IMAGE_REF_API=reg/api@sha256:a1"; check "api rolled back" $?
 has_line "${DEPLOY_DIR}/.env" "IMAGE_REF_WEB=reg/web@sha256:w1"; check "web rolled back" $?
 has_line "${DEPLOY_DIR}/.deployed-image" "IMAGE_REF_API=reg/api@sha256:a1"; check "state unchanged" $?
@@ -176,6 +187,54 @@ expect "exit 1" [ "${EXIT_CODE}" -eq 1 ]
 expect "only one up" [ "$(up_count)" -eq 1 ]
 expect "no state file" [ ! -e "${DEPLOY_DIR}/.deployed-image" ]
 finish_case "9 failure without previous state"
+
+# 10
+BACKSLASH='\'
+for bad_ref in 'reg/a|b' 'reg/a&b' "reg/a${BACKSLASH}b" "reg/a${BACKSLASH}"; do
+  begin_case
+  printf 'IMAGE_REF_API=%s\n' "${bad_ref}" > "${CASE_DIR}/refs"
+  run_deploy IMAGE_REFS_FILE="${CASE_DIR}/refs"
+  expect "exit 2" [ "${EXIT_CODE}" -eq 2 ]
+  expect ".env absent" [ ! -e "${DEPLOY_DIR}/.env" ]
+  expect "docker never called" [ ! -s "${DOCKER_LOG}" ]
+  finish_case "10 unsafe ref rejected: ${bad_ref}"
+done
+
+# 11
+begin_case
+printf 'IMAGE_REF_API=reg/api@sha256:a1\nIMAGE_REF_WEB=reg/web@sha256:w1\n' > "${DEPLOY_DIR}/.deployed-image"
+printf 'IMAGE_REF_WEB=reg/web@sha256:w1\nIMAGE_REF_API=reg/api@sha256:a1\n' > "${CASE_DIR}/refs"
+fail_next_ups 1
+run_deploy IMAGE_REFS_FILE="${CASE_DIR}/refs"
+expect "exit 1" [ "${EXIT_CODE}" -eq 1 ]
+expect "equal set in another order triggers no second up" [ "$(up_count)" -eq 1 ]
+finish_case "11 equal set failing does not roll back"
+
+# 12
+begin_case
+printf 'IMAGE_REF_API=reg/api@sha256:first\nIMAGE_REF_API=reg/api@sha256:last\n' > "${CASE_DIR}/refs"
+run_deploy IMAGE_REFS_FILE="${CASE_DIR}/refs"
+expect "exit 0" [ "${EXIT_CODE}" -eq 0 ]
+has_line "${DEPLOY_DIR}/.env" "IMAGE_REF_API=reg/api@sha256:last"; check "last duplicate wins in .env" $?
+lacks_line "${DEPLOY_DIR}/.env" "IMAGE_REF_API=reg/api@sha256:first"; check "first duplicate absent from .env" $?
+finish_case "12 duplicate key last wins"
+
+# 13
+begin_case
+printf 'IMAGE_REF_API=reg/api@sha256:a1\r\n' > "${CASE_DIR}/refs"
+run_deploy IMAGE_REFS_FILE="${CASE_DIR}/refs"
+expect "exit 2" [ "${EXIT_CODE}" -eq 2 ]
+expect ".env absent" [ ! -e "${DEPLOY_DIR}/.env" ]
+expect "docker never called" [ ! -s "${DOCKER_LOG}" ]
+finish_case "13 CRLF refs file rejected"
+
+# 14
+begin_case
+printf 'IMAGE_REF_API=reg/api@sha256:a1\n' > "${CASE_DIR}/refs"
+run_deploy IMAGE_REFS_FILE="${CASE_DIR}/refs"
+expect "exit 0" [ "${EXIT_CODE}" -eq 0 ]
+has_line "${DEPLOY_DIR}/.deployed-image" "IMAGE_REF_API=reg/api@sha256:a1"; check "single named key keeps KEY=ref format" $?
+finish_case "14 single named key state format"
 
 if [ "${FAILED_CASES}" -ne 0 ]; then
   echo "${FAILED_CASES} case(s) failed"
