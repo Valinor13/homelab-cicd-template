@@ -188,6 +188,9 @@ on:
       DEPLOY_PATH:
         description: "Remote directory on the homelab host where compose.yml lives"
         required: false
+      BUILD_SECRETS:
+        description: "Build-time secrets, one id=value per line, mounted with RUN --mount=type=secret,id=<id>. Never recorded in image history or provenance. Every image receives the same set."
+        required: false
 
 jobs:
   # ============================================================================
@@ -221,6 +224,9 @@ jobs:
           INPUT_CI_ENV_FILE: ${{ inputs.ci_env_file }}
           INPUT_DEPLOY_WAIT_TIMEOUT: ${{ inputs.deploy_wait_timeout }}
           INPUT_DAST_WAIT_TIMEOUT: ${{ inputs.dast_wait_timeout }}
+          INPUT_DEV_ENVIRONMENT: ${{ inputs.dev_environment }}
+          INPUT_TEST_ENVIRONMENT: ${{ inputs.test_environment }}
+          INPUT_PROD_ENVIRONMENT: ${{ inputs.prod_environment }}
           GITHUB_REPO: ${{ github.repository }}
           GITHUB_EVENT: ${{ github.event_name }}
           GITHUB_REF_NAME: ${{ github.ref_name }}
@@ -234,6 +240,10 @@ jobs:
 
           for TIMEOUT_INPUT in deploy_wait_timeout:"$INPUT_DEPLOY_WAIT_TIMEOUT" dast_wait_timeout:"$INPUT_DAST_WAIT_TIMEOUT"; do
             [[ "${TIMEOUT_INPUT#*:}" =~ ^[1-9][0-9]*$ ]] || fail "Input '${TIMEOUT_INPUT%%:*}' must be a positive integer number of seconds, got: '${TIMEOUT_INPUT#*:}'"
+          done
+
+          for ENVIRONMENT_INPUT in dev_environment:"$INPUT_DEV_ENVIRONMENT" test_environment:"$INPUT_TEST_ENVIRONMENT" prod_environment:"$INPUT_PROD_ENVIRONMENT"; do
+            [[ "${ENVIRONMENT_INPUT#*:}" =~ ^[A-Za-z0-9._-]+$ ]] || fail "Input '${ENVIRONMENT_INPUT%%:*}' must match ^[A-Za-z0-9._-]+\$, got: '${ENVIRONMENT_INPUT#*:}'"
           done
 
           if [ -n "$INPUT_CI_ENV_FILE" ]; then
@@ -252,9 +262,10 @@ jobs:
           SHORT_SHA="${GITHUB_SHA_SHORT:0:7}"
 
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            [[ "$GITHUB_REF_NAME" =~ ^[A-Za-z0-9._+-]+$ ]] || fail "Tag '${GITHUB_REF_NAME}' cannot be used as APP_VERSION: allowed characters are A-Za-z0-9._+-"
             APP_VERSION="$GITHUB_REF_NAME"
           else
-            APP_VERSION="0.0.0-${GITHUB_REF_NAME//\//-}-${SHORT_SHA}"
+            APP_VERSION="0.0.0-${GITHUB_REF_NAME//[^A-Za-z0-9._-]/-}-${SHORT_SHA}"
           fi
 
           PROMOTE_DEV="false"
@@ -329,7 +340,7 @@ jobs:
                 || fail "images[${INDEX}] has invalid name '${NAME}': expected lowercase letters, digits and hyphens, starting and ending with a letter or digit, matching ${NAME_PATTERN}"
               IMAGE_PATH_INPUT="$(printf '%s' "$ENTRY" | jq -r '.image // ""')"
               IMAGE_FIRST_SEGMENT="${IMAGE_PATH_INPUT%%/*}"
-              if [[ "$IMAGE_FIRST_SEGMENT" == *.* || "$IMAGE_FIRST_SEGMENT" == *:* || "$IMAGE_FIRST_SEGMENT" == "localhost" ]]; then
+              if [[ "$IMAGE_PATH_INPUT" == */* ]] && [[ "$IMAGE_FIRST_SEGMENT" == *.* || "$IMAGE_FIRST_SEGMENT" == *:* || "$IMAGE_FIRST_SEGMENT" == "localhost" ]]; then
                 fail "images[${INDEX}] ('${NAME}') has image '${IMAGE_PATH_INPUT}': \`image\` is the repository path without the registry; set the \`registry\` input."
               fi
             done
@@ -489,7 +500,6 @@ jobs:
           COMPOSE_DIR="$(dirname "$COMPOSE_FILE")"
           COMPOSE_DIR="${COMPOSE_DIR#./}"
           COMPOSE_FILE_NAME="$(basename "$COMPOSE_FILE")"
-          DEPLOY_FILE_PATHS=()
           while IFS= read -r DEPLOY_FILE_LINE || [ -n "$DEPLOY_FILE_LINE" ]; do
             DEPLOY_FILE="$(printf '%s' "$DEPLOY_FILE_LINE" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
             DEPLOY_FILE="${DEPLOY_FILE#./}"
@@ -507,6 +517,10 @@ jobs:
                 echo "::error::deploy_files entry '${DEPLOY_FILE}' must not contain '..' segments."
                 exit 1
                 ;;
+              *//*|*/./*)
+                echo "::error::deploy_files entry '${DEPLOY_FILE}' must be a canonical path (no empty or '.' segments)."
+                exit 1
+                ;;
             esac
             if [ ! -f "$DEPLOY_FILE" ]; then
               echo "::error::deploy_files entry '${DEPLOY_FILE}' does not exist in the repository."
@@ -522,12 +536,11 @@ jobs:
               RELATIVE_PATH="${DEPLOY_FILE#"${COMPOSE_DIR}/"}"
             fi
             case "$RELATIVE_PATH" in
-              .env|.deployed-image|.image-refs|deploy.sh|compose.yml|"$COMPOSE_FILE_NAME")
-                echo "::error::deploy_files entry '${DEPLOY_FILE}' targets '${RELATIVE_PATH}', which the deploy manages itself (.env, .deployed-image, .image-refs, deploy.sh and the compose file); choose another path."
+              .env|.deployed-image|.image-refs|.deploy.lock|deploy.sh|compose.yml|"$COMPOSE_FILE_NAME")
+                echo "::error::deploy_files entry '${DEPLOY_FILE}' targets '${RELATIVE_PATH}', which the deploy manages itself (.env, .deployed-image, .image-refs, .deploy.lock, deploy.sh and the compose file); choose another path."
                 exit 1
                 ;;
             esac
-            DEPLOY_FILE_PATHS+=("$DEPLOY_FILE")
           done <<< "$DEPLOY_FILES"
 
       - name: Validate Docker Compose file
@@ -587,6 +600,7 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.matrix) }}
     permissions:
       contents: read
+      packages: read
       security-events: write
     steps:
       - name: Checkout repository
@@ -597,6 +611,27 @@ jobs:
         with:
           dockerfile: ${{ matrix.dockerfile }}
           failure-threshold: error
+
+      - name: Detect registry credentials
+        id: registry_credentials
+        shell: bash
+        env:
+          INPUT_REGISTRY: ${{ inputs.registry }}
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+        run: |
+          if [ "$INPUT_REGISTRY" = "ghcr.io" ] || [ -n "$REGISTRY_PASSWORD" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Log in to container registry
+        if: steps.registry_credentials.outputs.available == 'true'
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ inputs.registry }}
+          username: ${{ secrets.REGISTRY_USERNAME || github.actor }}
+          password: ${{ secrets.REGISTRY_PASSWORD || github.token }}
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -609,6 +644,7 @@ jobs:
           file: ${{ matrix.dockerfile }}
           target: ${{ matrix.test_target }}
           push: false
+          secrets: ${{ secrets.BUILD_SECRETS }}
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
@@ -625,6 +661,7 @@ jobs:
           build-args: |
             APP_VERSION=${{ needs.plan.outputs.app_version }}
             ${{ matrix.build_args }}
+          secrets: ${{ secrets.BUILD_SECRETS }}
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
@@ -661,6 +698,8 @@ jobs:
           IMAGE_NAME: ${{ matrix.name }}
         run: |
           docker save --output "scan-image-${IMAGE_NAME}.tar" "local-scan/${IMAGE_NAME}:ci"
+          IMAGE_BYTES="$(stat -c %s "scan-image-${IMAGE_NAME}.tar")"
+          echo "Scan image ${IMAGE_NAME}: $((IMAGE_BYTES / 1048576)) MiB" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload scanned image artifact
         if: inputs.enable_dast
@@ -681,6 +720,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      packages: read
     outputs:
       high: ${{ steps.zap_baseline.outputs.high }}
       medium: ${{ steps.zap_baseline.outputs.medium }}
@@ -689,6 +729,27 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+
+      - name: Detect registry credentials
+        id: registry_credentials
+        shell: bash
+        env:
+          INPUT_REGISTRY: ${{ inputs.registry }}
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+        run: |
+          if [ "$INPUT_REGISTRY" = "ghcr.io" ] || [ -n "$REGISTRY_PASSWORD" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Log in to container registry
+        if: steps.registry_credentials.outputs.available == 'true'
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ inputs.registry }}
+          username: ${{ secrets.REGISTRY_USERNAME || github.actor }}
+          password: ${{ secrets.REGISTRY_PASSWORD || github.token }}
 
       - name: Download scanned image artifacts
         uses: actions/download-artifact@v8
@@ -931,6 +992,7 @@ jobs:
             ${{ matrix.build_args }}
           sbom: true
           provenance: mode=max
+          secrets: ${{ secrets.BUILD_SECRETS }}
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
@@ -1096,6 +1158,9 @@ jobs:
       github.event_name != 'pull_request' &&
       needs.plan.outputs.promote_dev == 'true'
     runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-${{ github.repository }}-${{ inputs.dev_environment }}
+      cancel-in-progress: false
     environment:
       name: ${{ inputs.dev_environment }}
       url: ${{ vars.APP_URL }}
@@ -1134,6 +1199,13 @@ jobs:
             exit 0
           fi
 
+          case "$DEPLOY_PATH" in
+            *\'*|[!/]*)
+              echo "::error::DEPLOY_PATH must be an absolute path without quotes"
+              exit 1
+              ;;
+          esac
+
           if [ "$MULTI" = "true" ]; then
             if [ ! -f "deploy/deploy.sh" ] || ! grep -q 'IMAGE_REFS_FILE' "deploy/deploy.sh"; then
               echo "::error::Multi-image deploy needs deploy/deploy.sh from homelab-cicd-template v1.1.0 or later (supports IMAGE_REFS_FILE)"
@@ -1162,6 +1234,10 @@ jobs:
                 echo "::error::deploy_files entry '${DEPLOY_FILE}' must not contain '..' segments."
                 exit 1
                 ;;
+              *//*|*/./*)
+                echo "::error::deploy_files entry '${DEPLOY_FILE}' must be a canonical path (no empty or '.' segments)."
+                exit 1
+                ;;
             esac
             if [ ! -f "$DEPLOY_FILE" ]; then
               echo "::error::deploy_files entry '${DEPLOY_FILE}' does not exist in the repository."
@@ -1177,8 +1253,8 @@ jobs:
               RELATIVE_PATH="${DEPLOY_FILE#"${COMPOSE_DIR}/"}"
             fi
             case "$RELATIVE_PATH" in
-              .env|.deployed-image|.image-refs|deploy.sh|compose.yml|"$COMPOSE_FILE_NAME")
-                echo "::error::deploy_files entry '${DEPLOY_FILE}' targets '${RELATIVE_PATH}', which the deploy manages itself (.env, .deployed-image, .image-refs, deploy.sh and the compose file); choose another path."
+              .env|.deployed-image|.image-refs|.deploy.lock|deploy.sh|compose.yml|"$COMPOSE_FILE_NAME")
+                echo "::error::deploy_files entry '${DEPLOY_FILE}' targets '${RELATIVE_PATH}', which the deploy manages itself (.env, .deployed-image, .image-refs, .deploy.lock, deploy.sh and the compose file); choose another path."
                 exit 1
                 ;;
             esac
@@ -1275,6 +1351,9 @@ jobs:
       github.event_name != 'pull_request' &&
       needs.plan.outputs.promote_test == 'true'
     runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-${{ github.repository }}-${{ inputs.test_environment }}
+      cancel-in-progress: false
     environment:
       name: ${{ inputs.test_environment }}
       url: ${{ vars.APP_URL }}
@@ -1313,6 +1392,13 @@ jobs:
             exit 0
           fi
 
+          case "$DEPLOY_PATH" in
+            *\'*|[!/]*)
+              echo "::error::DEPLOY_PATH must be an absolute path without quotes"
+              exit 1
+              ;;
+          esac
+
           if [ "$MULTI" = "true" ]; then
             if [ ! -f "deploy/deploy.sh" ] || ! grep -q 'IMAGE_REFS_FILE' "deploy/deploy.sh"; then
               echo "::error::Multi-image deploy needs deploy/deploy.sh from homelab-cicd-template v1.1.0 or later (supports IMAGE_REFS_FILE)"
@@ -1341,6 +1427,10 @@ jobs:
                 echo "::error::deploy_files entry '${DEPLOY_FILE}' must not contain '..' segments."
                 exit 1
                 ;;
+              *//*|*/./*)
+                echo "::error::deploy_files entry '${DEPLOY_FILE}' must be a canonical path (no empty or '.' segments)."
+                exit 1
+                ;;
             esac
             if [ ! -f "$DEPLOY_FILE" ]; then
               echo "::error::deploy_files entry '${DEPLOY_FILE}' does not exist in the repository."
@@ -1356,8 +1446,8 @@ jobs:
               RELATIVE_PATH="${DEPLOY_FILE#"${COMPOSE_DIR}/"}"
             fi
             case "$RELATIVE_PATH" in
-              .env|.deployed-image|.image-refs|deploy.sh|compose.yml|"$COMPOSE_FILE_NAME")
-                echo "::error::deploy_files entry '${DEPLOY_FILE}' targets '${RELATIVE_PATH}', which the deploy manages itself (.env, .deployed-image, .image-refs, deploy.sh and the compose file); choose another path."
+              .env|.deployed-image|.image-refs|.deploy.lock|deploy.sh|compose.yml|"$COMPOSE_FILE_NAME")
+                echo "::error::deploy_files entry '${DEPLOY_FILE}' targets '${RELATIVE_PATH}', which the deploy manages itself (.env, .deployed-image, .image-refs, .deploy.lock, deploy.sh and the compose file); choose another path."
                 exit 1
                 ;;
             esac
@@ -1591,6 +1681,9 @@ jobs:
       (needs.dast-full-test.result == 'success' || needs.dast-full-test.result == 'skipped') &&
       needs.plan.outputs.promote_prod == 'true'
     runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-${{ github.repository }}-${{ inputs.prod_environment }}
+      cancel-in-progress: false
     environment:
       name: ${{ inputs.prod_environment }}
       url: ${{ vars.APP_URL }}
@@ -1629,6 +1722,13 @@ jobs:
             exit 0
           fi
 
+          case "$DEPLOY_PATH" in
+            *\'*|[!/]*)
+              echo "::error::DEPLOY_PATH must be an absolute path without quotes"
+              exit 1
+              ;;
+          esac
+
           if [ "$MULTI" = "true" ]; then
             if [ ! -f "deploy/deploy.sh" ] || ! grep -q 'IMAGE_REFS_FILE' "deploy/deploy.sh"; then
               echo "::error::Multi-image deploy needs deploy/deploy.sh from homelab-cicd-template v1.1.0 or later (supports IMAGE_REFS_FILE)"
@@ -1657,6 +1757,10 @@ jobs:
                 echo "::error::deploy_files entry '${DEPLOY_FILE}' must not contain '..' segments."
                 exit 1
                 ;;
+              *//*|*/./*)
+                echo "::error::deploy_files entry '${DEPLOY_FILE}' must be a canonical path (no empty or '.' segments)."
+                exit 1
+                ;;
             esac
             if [ ! -f "$DEPLOY_FILE" ]; then
               echo "::error::deploy_files entry '${DEPLOY_FILE}' does not exist in the repository."
@@ -1672,8 +1776,8 @@ jobs:
               RELATIVE_PATH="${DEPLOY_FILE#"${COMPOSE_DIR}/"}"
             fi
             case "$RELATIVE_PATH" in
-              .env|.deployed-image|.image-refs|deploy.sh|compose.yml|"$COMPOSE_FILE_NAME")
-                echo "::error::deploy_files entry '${DEPLOY_FILE}' targets '${RELATIVE_PATH}', which the deploy manages itself (.env, .deployed-image, .image-refs, deploy.sh and the compose file); choose another path."
+              .env|.deployed-image|.image-refs|.deploy.lock|deploy.sh|compose.yml|"$COMPOSE_FILE_NAME")
+                echo "::error::deploy_files entry '${DEPLOY_FILE}' targets '${RELATIVE_PATH}', which the deploy manages itself (.env, .deployed-image, .image-refs, .deploy.lock, deploy.sh and the compose file); choose another path."
                 exit 1
                 ;;
             esac
