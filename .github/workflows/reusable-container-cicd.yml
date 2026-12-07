@@ -273,7 +273,7 @@ jobs:
           else
             MULTI="true"
             ALLOWED_KEYS='["name","dockerfile","context","target","test_target","build_args","platforms","image"]'
-            NAME_PATTERN='^[a-z0-9][a-z0-9-]*$'
+            NAME_PATTERN='^[a-z0-9][a-z0-9-]*\z'
 
             printf '%s' "$INPUT_IMAGES" | jq -e 'type == "array" and length >= 1' >/dev/null 2>&1 \
               || fail "Input 'images' must be a valid JSON array with at least one entry."
@@ -290,7 +290,7 @@ jobs:
                 || fail "images[${INDEX}] values must all be strings, got: ${ENTRY}"
               NAME="$(printf '%s' "$ENTRY" | jq -r '.name // ""')"
               [ -n "$NAME" ] || fail "images[${INDEX}] is missing the required key 'name'."
-              [[ "$NAME" =~ $NAME_PATTERN ]] \
+              printf '%s' "$ENTRY" | jq -e --arg pattern "$NAME_PATTERN" '.name | test($pattern)' >/dev/null \
                 || fail "images[${INDEX}] has invalid name '${NAME}': expected lowercase letters, digits and hyphens matching ${NAME_PATTERN}"
             done
 
@@ -528,6 +528,7 @@ jobs:
           exit-code: ${{ inputs.trivy_fail_on_findings && '1' || '0' }}
 
       - name: Save scanned image for DAST
+        if: inputs.enable_dast
         shell: bash
         env:
           IMAGE_NAME: ${{ matrix.name }}
@@ -535,11 +536,13 @@ jobs:
           docker save --output "scan-image-${IMAGE_NAME}.tar" "local-scan/${IMAGE_NAME}:ci"
 
       - name: Upload scanned image artifact
+        if: inputs.enable_dast
         uses: actions/upload-artifact@v4
         with:
           name: scan-image-${{ matrix.name }}
           path: scan-image-${{ matrix.name }}.tar
           retention-days: 1
+          overwrite: true
 
   # ============================================================================
   # Stage 3: DAST (OWASP ZAP Baseline) against the scanned image(s), pre-push
@@ -700,6 +703,7 @@ jobs:
           name: owasp-zap-baseline-report
           path: zap-reports/zap-baseline-report.*
           retention-days: 30
+          overwrite: true
 
       - name: Enforce OWASP ZAP DAST gate (Fail on High/Medium)
         if: steps.zap_baseline.outputs.high != '0' || steps.zap_baseline.outputs.medium != '0'
@@ -718,10 +722,10 @@ jobs:
     name: Publish Image (${{ matrix.name }})
     needs: [plan, build-and-scan, dast]
     if: >-
-      always() &&
+      !cancelled() &&
       github.event_name != 'pull_request' &&
       needs.build-and-scan.result == 'success' &&
-      (needs.dast.result == 'success' || needs.dast.result == 'skipped')
+      (needs.dast.result == 'success' || (needs.dast.result == 'skipped' && !inputs.enable_dast))
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -821,6 +825,7 @@ jobs:
           name: image-ref-${{ matrix.name }}
           path: image-ref-${{ matrix.name }}.txt
           retention-days: 1
+          overwrite: true
 
       - name: Write build summary
         shell: bash
@@ -844,7 +849,7 @@ jobs:
   collect:
     name: Collect Image Digests
     needs: [plan, publish]
-    if: always() && needs.publish.result == 'success'
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -894,6 +899,53 @@ jobs:
             done < image-refs.txt
             echo ""
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # ============================================================================
+  # Final gate: one stable check name (the pre-split "Build, Scan & Publish Image")
+  # ============================================================================
+  build-gate:
+    name: Build, Scan & Publish Image
+    needs: [plan, build-and-scan, dast, publish, collect]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Verify every build, scan and publish gate passed
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          ENABLE_DAST: ${{ inputs.enable_dast }}
+          MULTI: ${{ needs.plan.outputs.multi }}
+          APP_VERSION: ${{ needs.plan.outputs.app_version }}
+          PLATFORMS: ${{ inputs.platforms }}
+          BUILD_RESULT: ${{ needs.build-and-scan.result }}
+          DAST_RESULT: ${{ needs.dast.result }}
+          COLLECT_RESULT: ${{ needs.collect.result }}
+        run: |
+          if [ "$BUILD_RESULT" != "success" ]; then
+            echo "::error::Build & Scan Image finished with result '${BUILD_RESULT}', expected 'success'."
+            exit 1
+          fi
+
+          if [ "$DAST_RESULT" != "success" ] && { [ "$DAST_RESULT" != "skipped" ] || [ "$ENABLE_DAST" = "true" ]; }; then
+            echo "::error::DAST finished with result '${DAST_RESULT}' (enable_dast=${ENABLE_DAST}); expected 'success', or 'skipped' only when enable_dast is false."
+            exit 1
+          fi
+
+          if [ "$EVENT_NAME" != "pull_request" ] && [ "$COLLECT_RESULT" != "success" ]; then
+            echo "::error::Collect Image Digests finished with result '${COLLECT_RESULT}', expected 'success' on a ${EVENT_NAME} event."
+            exit 1
+          fi
+
+          if [ "$EVENT_NAME" = "pull_request" ] && [ "$MULTI" != "true" ]; then
+            {
+              echo "## Container Build & Security Gate"
+              echo "- **Version:** \`${APP_VERSION}\`"
+              echo "- **Platforms:** \`${PLATFORMS}\`"
+              echo "- **Status:** PR build & Trivy security gate passed (image not pushed)."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   # ============================================================================
   # Stage 6: Deploy to DEV (auto on develop / main / v* tags)
@@ -1034,11 +1086,15 @@ jobs:
 
           {
             echo "### Deployed to ${TARGET_ENV}"
-            while IFS= read -r REF_LINE; do
-              if [ -n "$REF_LINE" ]; then
-                echo "- **${REF_LINE%%=*}:** \`${REF_LINE#*=}\`"
-              fi
-            done <<< "$IMAGE_REFS"
+            if [ "$MULTI" = "true" ]; then
+              while IFS= read -r REF_LINE; do
+                if [ -n "$REF_LINE" ]; then
+                  echo "- **${REF_LINE%%=*}:** \`${REF_LINE#*=}\`"
+                fi
+              done <<< "$IMAGE_REFS"
+            else
+              echo "- **Image:** \`${IMAGE_REF}\`"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
   # ============================================================================
@@ -1180,11 +1236,15 @@ jobs:
 
           {
             echo "### Promoted to ${TARGET_ENV}"
-            while IFS= read -r REF_LINE; do
-              if [ -n "$REF_LINE" ]; then
-                echo "- **${REF_LINE%%=*}:** \`${REF_LINE#*=}\`"
-              fi
-            done <<< "$IMAGE_REFS"
+            if [ "$MULTI" = "true" ]; then
+              while IFS= read -r REF_LINE; do
+                if [ -n "$REF_LINE" ]; then
+                  echo "- **${REF_LINE%%=*}:** \`${REF_LINE#*=}\`"
+                fi
+              done <<< "$IMAGE_REFS"
+            else
+              echo "- **Image:** \`${IMAGE_REF}\`"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
   # ============================================================================
@@ -1194,7 +1254,7 @@ jobs:
     name: Active Pen Test (ZAP Full on Test)
     needs: [plan, collect, deploy-test]
     if: >-
-      always() &&
+      !cancelled() &&
       inputs.run_full_pentest &&
       github.event_name != 'pull_request' &&
       needs.collect.result == 'success' &&
@@ -1307,6 +1367,7 @@ jobs:
         with:
           name: owasp-zap-full-pentest-report
           path: zap-full-reports/zap-full-report.*
+          overwrite: true
           retention-days: 30
 
       - name: Enforce Full Active Pen Test gate (Fail on High/Medium)
@@ -1326,7 +1387,7 @@ jobs:
     name: Release to Production
     needs: [plan, collect, deploy-test, dast-full-test]
     if: >-
-      always() &&
+      !cancelled() &&
       inputs.enable_deploy &&
       github.event_name != 'pull_request' &&
       needs.collect.result == 'success' &&
@@ -1462,11 +1523,15 @@ jobs:
 
           {
             echo "### Released to ${TARGET_ENV}"
-            while IFS= read -r REF_LINE; do
-              if [ -n "$REF_LINE" ]; then
-                echo "- **${REF_LINE%%=*}:** \`${REF_LINE#*=}\`"
-              fi
-            done <<< "$IMAGE_REFS"
+            if [ "$MULTI" = "true" ]; then
+              while IFS= read -r REF_LINE; do
+                if [ -n "$REF_LINE" ]; then
+                  echo "- **${REF_LINE%%=*}:** \`${REF_LINE#*=}\`"
+                fi
+              done <<< "$IMAGE_REFS"
+            else
+              echo "- **Image:** \`${IMAGE_REF}\`"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish GitHub Release notes for version tag
@@ -1475,14 +1540,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ github.ref_name }}
           IMAGE_REFS: ${{ needs.collect.outputs.image_refs }}
+          IMAGE_REF: ${{ needs.collect.outputs.image_ref }}
+          MULTI: ${{ needs.plan.outputs.multi }}
         run: |
           if ! gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            RELEASE_NOTES="Container images (immutable digests):"
-            while IFS= read -r REF_LINE; do
-              if [ -n "$REF_LINE" ]; then
-                RELEASE_NOTES="${RELEASE_NOTES}"$'\n'"- \`${REF_LINE#*=}\`"
-              fi
-            done <<< "$IMAGE_REFS"
+            if [ "$MULTI" = "true" ]; then
+              RELEASE_NOTES="Container images (immutable digests):"
+              while IFS= read -r REF_LINE; do
+                if [ -n "$REF_LINE" ]; then
+                  RELEASE_NOTES="${RELEASE_NOTES}"$'\n'"- \`${REF_LINE#*=}\`"
+                fi
+              done <<< "$IMAGE_REFS"
+            else
+              RELEASE_NOTES="Container image (immutable digest): \`${IMAGE_REF}\`"
+            fi
             gh release create "$TAG_NAME" \
               --generate-notes \
               --notes "$RELEASE_NOTES"
