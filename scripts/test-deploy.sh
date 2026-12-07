@@ -189,6 +189,7 @@ expect "no state file" [ ! -e "${DEPLOY_DIR}/.deployed-image" ]
 finish_case "9 failure without previous state"
 
 # 10
+# shellcheck disable=SC1003 # intended literal backslash
 BACKSLASH='\'
 for bad_ref in 'reg/a|b' 'reg/a&b' "reg/a${BACKSLASH}b" "reg/a${BACKSLASH}"; do
   begin_case
